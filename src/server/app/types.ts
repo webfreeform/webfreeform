@@ -73,6 +73,42 @@ export interface FormSummary {
   recipientCount: number;
 }
 
+/** A form deleted less than 30 days ago: it can still be restored with the same access key. */
+export interface DeletedFormSummary {
+  id: string;
+  name: string;
+  website: string | null;
+  deletedAt: number;
+  /** After this moment the purge job removes the form for good. */
+  restoreUntil: number;
+  submissionCount: number;
+  /** Submissions a site sent after the delete (they were turned away, not stored). null = none. */
+  missed: { count: number; lastAt: number; from: string | null } | null;
+}
+
+export interface RestoreFormResult {
+  id: string;
+  name: string;
+  accessKey: string;
+  /** The old name was taken by a newer form, so the restored one got " (restored)" added. */
+  renamed: boolean;
+  /** Recipients who will get its emails. 0 means submissions are stored but nobody is emailed. */
+  deliverableRecipients: number;
+}
+
+/** What the delete box shows, so nobody deletes a form a website still uses without knowing it. */
+export interface FormUsage {
+  /** Clean submissions in the last 30 days. */
+  last30Days: number;
+  lastSubmissionAt: number | null;
+  /** Where those submissions came from (origin or page), busiest first, at most 3. */
+  sources: { url: string; count: number }[];
+  allowedDomains: string[];
+  website: string | null;
+  /** Stored submissions, spam included, that the purge job removes 30 days after a delete. */
+  stored: number;
+}
+
 export interface DashboardData {
   stats: { thisMonth: number; total: number; spamBlocked: number; forms: number };
   forms: FormSummary[];

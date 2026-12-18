@@ -2,6 +2,8 @@ import { toProvider, type FormCaptcha } from "./captcha";
 import type { Env } from "./env";
 import type { SpamLevel } from "./app/features";
 import { parseAllowedDomains } from "./origin";
+import { sha256Hex } from "./ids";
+import { DAY_MS, GRACE_PERIOD_DAYS } from "./retention";
 
 /** What /submit needs to know about a form. Cached in KV under key:<access_key>. */
 export interface CachedForm {
@@ -36,25 +38,94 @@ export interface CachedForm {
 const CACHE_TTL_SECONDS = 60;
 const NEGATIVE_TTL_SECONDS = 60;
 
+/** Access keys are UUIDs (crypto.randomUUID, so lower case). Anything else is rejected before any KV or D1 lookup (R-IN-6). */
+export const ACCESS_KEY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * A pasted key in the form keys are stored in: trimmed and lower case. D1 compares text exactly, so a key pasted
+ * in capitals used to pass the format check and then match no form. null = not a UUID at all.
+ */
+export function normalizeAccessKey(raw: string | null | undefined): string | null {
+  const key = (raw ?? "").trim().toLowerCase();
+  return ACCESS_KEY_RE.test(key) ? key : null;
+}
+
+/**
+ * What an access key points at.
+ * - live: a form that exists (it may still be paused or blocked; callers check status).
+ * - deleted: the owner deleted the form less than GRACE_PERIOD_DAYS ago; it can be restored with the same key.
+ * - account_deleted: the owner asked to delete their whole account.
+ * - purged: the form was deleted for good (after the grace period).
+ * - unknown: no form ever had this key, as far as we can tell.
+ */
+export type KeyLookup =
+  | { kind: "live"; form: CachedForm }
+  | { kind: "deleted"; formId: string; ownerId: string; name: string; deletedAt: number }
+  | { kind: "account_deleted" }
+  | { kind: "purged" }
+  | { kind: "unknown" };
+
+/**
+ * KV value for a key with no live form. It has no `v` field on purpose: a Worker version from before this entry
+ * existed reads it as a cache miss and falls back to D1, never as a form. Unknown keys are `{ g: "unknown" }` and
+ * not the older "0": during a rolling deploy an old version writes "0" for a deleted form too (its query skips
+ * deleted forms), so "0" is read as a miss here rather than trusted.
+ */
+type GoneEntry =
+  | { g: "deleted"; formId: string; ownerId: string; name: string; deletedAt: number }
+  | { g: "account_deleted" }
+  | { g: "purged" }
+  | { g: "unknown" };
+
+const graceCutoff = (now: number) => now - GRACE_PERIOD_DAYS * DAY_MS;
+
+function fromGone(e: GoneEntry, now: number): KeyLookup {
+  if (e.g === "deleted") {
+    // Past the grace period the purge job may run at any moment: no more "restore it" advice.
+    if (e.deletedAt <= graceCutoff(now)) return { kind: "purged" };
+    return { kind: "deleted", formId: e.formId, ownerId: e.ownerId, name: e.name, deletedAt: e.deletedAt };
+  }
+  return { kind: e.g };
+}
+
 export async function loadForm(env: Env, accessKey: string): Promise<CachedForm | null> {
-  const cached = await env.CACHE.get<CachedForm | 0>(`key:${accessKey}`, "json");
-  if (cached === 0) return null; // negative cache
-  if (cached && cached.v === 3) return cached;
+  const found = await lookupKey(env, accessKey);
+  return found.kind === "live" ? found.form : null;
+}
+
+/** Resolve an access key (already normalized) through the KV snapshot, then D1. Every answer is cached for 60 s. */
+export async function lookupKey(env: Env, accessKey: string, now = Date.now()): Promise<KeyLookup> {
+  const cacheKey = `key:${accessKey}`;
+  const cached = await env.CACHE.get<CachedForm | GoneEntry | 0>(cacheKey, "json");
+  if (cached && typeof cached === "object") {
+    if ("v" in cached && cached.v === 3) return { kind: "live", form: cached };
+    if ("g" in cached) return fromGone(cached, now);
+  }
 
   const row = await env.DB.prepare(
     `SELECT f.id, f.owner_id, f.name, f.status, f.redirect_url, f.default_subject, f.from_name,
             f.honeypot_enabled, f.spam_filter_enabled, f.allowed_domains, f.allow_server_side,
             f.captcha_provider, f.captcha_secret_enc, f.recaptcha_min_score, f.spam_level, f.show_visitor_ip,
-            f.allow_cc_field, f.allow_webhook_field, f.uploads_enabled, u.status AS owner_status
+            f.allow_cc_field, f.allow_webhook_field, f.uploads_enabled, f.deleted_at, u.status AS owner_status,
+            u.deleted_at AS owner_deleted_at
        FROM forms f JOIN users u ON u.id = f.owner_id
-      WHERE f.access_key = ?1 AND f.deleted_at IS NULL AND u.deleted_at IS NULL`,
+      WHERE f.access_key = ?1`,
   )
     .bind(accessKey)
     .first<Record<string, unknown>>();
 
+  const remember = async (entry: GoneEntry) => {
+    await env.CACHE.put(cacheKey, JSON.stringify(entry), { expirationTtl: NEGATIVE_TTL_SECONDS });
+    return fromGone(entry, now);
+  };
+
   if (!row) {
-    await env.CACHE.put(`key:${accessKey}`, "0", { expirationTtl: NEGATIVE_TTL_SECONDS });
-    return null;
+    const purged = await env.DB.prepare(`SELECT 1 AS x FROM purged_keys WHERE key_hash = ?1`).bind(await sha256Hex(accessKey)).first();
+    return remember({ g: purged ? "purged" : "unknown" });
+  }
+  if (row.owner_deleted_at !== null && row.owner_deleted_at !== undefined) return remember({ g: "account_deleted" });
+  if (row.deleted_at !== null && row.deleted_at !== undefined) {
+    return remember({ g: "deleted", formId: String(row.id), ownerId: String(row.owner_id), name: String(row.name), deletedAt: Number(row.deleted_at) });
   }
 
   const recipients = await deliverableRecipients(env, String(row.id));
@@ -83,8 +154,8 @@ export async function loadForm(env: Env, accessKey: string): Promise<CachedForm 
     uploadsEnabled: row.uploads_enabled === 1,
     recipients,
   };
-  await env.CACHE.put(`key:${accessKey}`, JSON.stringify(form), { expirationTtl: CACHE_TTL_SECONDS });
-  return form;
+  await env.CACHE.put(cacheKey, JSON.stringify(form), { expirationTtl: CACHE_TTL_SECONDS });
+  return { kind: "live", form };
 }
 
 /** The single source of truth for "may this address receive this form's notifications?". */

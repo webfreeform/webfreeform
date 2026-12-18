@@ -18,6 +18,7 @@ import {
   secureSpaResponse,
 } from "./server/headers";
 import { purgeDeletedData } from "./server/purge";
+import { sendFinalNotices } from "./server/deletedForms";
 import { purgeExpiredSubmissions } from "./server/retention";
 import { handleSubmit } from "./server/submit";
 import { autoresponderPublicRoutes } from "./server/autoresponder/routes";
@@ -208,6 +209,13 @@ export default {
     // 2,000 child rows per run) and idempotent, so a partial run resumes on the next one. Counts only, no ids.
     const removed = await purgeDeletedData(env, now);
     if (removed.users || removed.forms || removed.submissions) console.log("deleted data purge", JSON.stringify(removed));
+    // Deleted forms a website still uses: one last email a few days before the purge (src/server/deletedForms.ts).
+    try {
+      const notices = await sendFinalNotices(env, now);
+      if (notices.sent) console.log("deleted form final notices", JSON.stringify(notices));
+    } catch (err) {
+      console.error("Final notices failed", err instanceof Error ? err.message : String(err));
+    }
     // Files of deleted submissions and abandoned uploads (src/server/uploads), then monthly reports (src/server/reports.ts).
     const files = await purgeExpiredUploads(env, now);
     if (files.deleted) console.log("upload purge", JSON.stringify(files));

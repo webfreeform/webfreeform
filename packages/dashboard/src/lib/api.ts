@@ -29,6 +29,9 @@ import type {
   DashboardData,
   FormDetail,
   FormSummary,
+  DeletedFormSummary,
+  FormUsage,
+  RestoreFormResult,
   LinkedEmail,
   EmailFormsData,
   BulkEmailFormsResult,
@@ -162,6 +165,11 @@ export const api = {
     duplicate: (id: string) => call<{ form: { id: string; accessKey: string } }>("POST", `/api/app/forms/${enc(id)}/duplicate`),
     setPaused: (id: string, paused: boolean) => call<object>("PUT", `/api/app/forms/${enc(id)}/status`, { paused }),
     remove: (id: string) => call<object>("DELETE", `/api/app/forms/${enc(id)}`),
+    /** Forms deleted in the last 30 days, which can still be restored with the same access key. */
+    deleted: () => call<{ forms: DeletedFormSummary[] }>("GET", "/api/app/forms/deleted"),
+    restore: (id: string) => call<{ form: RestoreFormResult }>("POST", `/api/app/forms/${enc(id)}/restore`),
+    /** For the delete box: recent submissions and where they came from. */
+    usage: (id: string) => call<{ usage: FormUsage }>("GET", `/api/app/forms/${enc(id)}/usage`),
     /** fields / ids: optional subsets (export of selected fields and rows). CSV or JSON (same rules). */
     exportUrl: (id: string, view: "inbox" | "spam", opts: { fields?: string[]; ids?: string[] } = {}, format: "csv" | "json" = "csv") =>
       `/api/app/forms/${enc(id)}/export.${format}${q({ view, fields: opts.fields?.join(","), ids: opts.ids?.join(",") })}`,

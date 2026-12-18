@@ -5,6 +5,9 @@ export const qk = {
   me: ["me"] as const,
   dashboard: ["dashboard"] as const,
   forms: ["forms"] as const,
+  // Under "forms", so every invalidation of the forms list refreshes it too.
+  deletedForms: ["forms", "deleted"] as const,
+  formUsage: (id: string) => ["form", id, "usage"] as const,
   form: (id: string) => ["form", id] as const,
   submissions: (formId: string) => ["submissions", formId] as const,
   submission: (formId: string, id: string) => ["submission", formId, id] as const,
@@ -60,6 +63,7 @@ export const preloadFormTabs = () => {
 export const useMe = () => useQuery({ queryKey: qk.me, queryFn: api.me, retry: false, staleTime: 30_000 });
 export const useEmails = () => useQuery({ queryKey: qk.emails, queryFn: api.emails.list });
 export const useForms = () => useQuery({ queryKey: qk.forms, queryFn: api.forms.list });
+export const useDeletedForms = (enabled = true) => useQuery({ queryKey: qk.deletedForms, queryFn: api.forms.deleted, enabled });
 /** Warm a form's cache (detail, inbox list, tab chunks) on hover/focus so its pages open without a loading state. */
 export const usePrefetchForm = () => {
   const qc = useQueryClient();

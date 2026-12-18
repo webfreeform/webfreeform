@@ -1,6 +1,7 @@
 import type { Env } from "./env";
 import { deleteObjects } from "./uploads";
-import { DAY_MS, PURGE_BATCH, PURGE_MAX_BATCHES, submissionLogDeletes } from "./retention";
+import { sha256Hex } from "./ids";
+import { DAY_MS, GRACE_PERIOD_DAYS, PURGE_BATCH, PURGE_MAX_BATCHES, submissionLogDeletes } from "./retention";
 
 /**
  * Deleted-data purge (migrations/0001_init.sql: "Deletes are explicit, ordered and chunked by the purge job").
@@ -15,7 +16,7 @@ import { DAY_MS, PURGE_BATCH, PURGE_MAX_BATCHES, submissionLogDeletes } from "./
  */
 
 /** Days between a deletion request and the hard delete. The dashboard (account/Security.tsx) promises 30. */
-export const GRACE_PERIOD_DAYS = 30;
+export { GRACE_PERIOD_DAYS };
 /** Accounts and forms finished per 5-minute cron run at most. */
 export const PURGE_MAX_USERS = 25;
 export const PURGE_MAX_FORMS = 50;
@@ -140,8 +141,14 @@ async function purgeForm(env: Env, form: string, batch: number, budget: { rows: 
     if (results.length < limit) break;
   }
 
-  // 4. The small per-form tables and the form row, in one transaction.
+  // 4. The small per-form tables and the form row, in one transaction. Only a hash of the access key stays
+  //    (purged_keys), so /submit can still say "deleted" instead of "invalid key" for a page nobody updated.
+  const key = await env.DB.prepare(`SELECT access_key FROM forms WHERE id = ?1`).bind(form).first<{ access_key: string }>();
   await env.DB.batch([
+    ...(key
+      ? [env.DB.prepare(`INSERT OR IGNORE INTO purged_keys (key_hash, purged_at) VALUES (?1, ?2)`).bind(await sha256Hex(key.access_key.toLowerCase()), Date.now())]
+      : []),
+    env.DB.prepare(`DELETE FROM deleted_form_hits WHERE form_id = ?1`).bind(form),
     env.DB.prepare(`UPDATE abuse_reports SET form_id = NULL, submission_id = NULL WHERE form_id = ?1`).bind(form),
     env.DB.prepare(`DELETE FROM deliveries WHERE form_id = ?1`).bind(form), // normally none left; keeps the FK order safe
     env.DB.prepare(`DELETE FROM integrations WHERE form_id = ?1`).bind(form),
@@ -172,6 +179,7 @@ async function purgeUser(env: Env, user: { id: string; email: string }, cutoff: 
     env.DB.prepare(`DELETE FROM oauth_requests WHERE user_id = ?1`).bind(user.id),
     env.DB.prepare(`DELETE FROM api_keys WHERE user_id = ?1`).bind(user.id),
     env.DB.prepare(`DELETE FROM usage WHERE owner_id = ?1`).bind(user.id),
+    env.DB.prepare(`DELETE FROM deleted_form_hits WHERE owner_id = ?1`).bind(user.id), // strays; normally gone with each form
     // Feature-parity tables (migrations/0010): soft references, so order does not matter.
     env.DB.prepare(`DELETE FROM link_codes WHERE owner_id = ?1 OR user_id = ?1`).bind(user.id),
     env.DB.prepare(`DELETE FROM autoresponder_sends WHERE owner_id = ?1`).bind(user.id),

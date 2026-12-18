@@ -9,6 +9,8 @@ import type { Env } from "./env";
  */
 
 export const DAY_MS = 86_400_000;
+/** Days between deleting a form or an account and the hard delete (purge.ts). Restores work inside this window. */
+export const GRACE_PERIOD_DAYS = 30;
 /** Rows looked at per purge batch (one D1 batch, bounded work). */
 export const PURGE_BATCH = 500;
 /** Batches per cron run at most. The cron runs every 5 minutes, so this drains 2,000 rows per run. */

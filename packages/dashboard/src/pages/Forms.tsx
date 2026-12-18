@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { CopyButton } from "../components/app/CopyButton";
 import { FormStatusBadge } from "../components/app/FormStatusBadge";
 import { RecipientPicker } from "../components/app/RecipientPicker";
+import { DeletedInUseNotice, RecentlyDeleted } from "../components/app/RecentlyDeleted";
 import { EDGE, EDGE_PAD, EdgeList, EdgeRow, ROW_LINK } from "../components/app/List";
 import { EmptyState, ErrorCard, LoadingCard, PageHeader } from "../components/app/States";
 import { Button } from "../components/ui/button";
@@ -166,6 +167,7 @@ export default function FormsPage() {
         }
       />
       <CreateFormDialog open={open} onOpenChange={setOpen} />
+      {forms.data && <DeletedInUseNotice manage={manage} />}
       {forms.isLoading ? (
         <LoadingCard />
       ) : forms.isError ? (
@@ -297,6 +299,7 @@ export default function FormsPage() {
           )}
         </section>
       ) : null}
+      {forms.data && <RecentlyDeleted manage={manage} />}
     </>
   );
 }

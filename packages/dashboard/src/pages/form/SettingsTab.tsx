@@ -1,5 +1,5 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Archive, Ban, Copy, FileText, Globe, Mail, MailCheck, Paperclip, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Archive, Ban, Copy, FileText, Globe, Mail, MailCheck, Paperclip, Pause, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
@@ -19,7 +19,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Switch } from "../../components/ui/switch";
 import { RETENTION_OPTIONS, api, errorMessage, type CaptchaProvider, type FormDetail, type SettingsPatch, type SpamLevel } from "../../lib/api";
 import { qk, useForms, useMe } from "../../lib/queries";
-import { formNameClash } from "../../lib/utils";
+import { count, fmtRelative, formNameClash } from "../../lib/utils";
+import { hostOf, pageLabel, restoreDeletedForm } from "../../components/app/RecentlyDeleted";
 import { useFormOutlet } from "./FormLayout";
 
 const RETENTION_LABEL: Record<number, string> = { 7: "7 days", 30: "30 days", 90: "90 days", 365: "1 year", 1095: "3 years" };
@@ -403,16 +404,30 @@ function DangerSection({ form }: { form: FormDetail }) {
   const del = useMutation({
     mutationFn: () => api.forms.remove(form.id),
     onSuccess: () => {
-      qc.removeQueries({ queryKey: qk.form(form.id) });
+      navigate("/forms", { replace: true });
+      qc.removeQueries({ queryKey: qk.form(form.id) }); // the open delete box stops asking for usage (deleted={del.isSuccess})
       qc.invalidateQueries({ queryKey: qk.forms });
       qc.invalidateQueries({ queryKey: qk.dashboard });
-      toast.success("Form deleted");
-      navigate("/forms", { replace: true });
+      const deleted = { id: form.id, name: form.name };
+      toast.success("Form deleted", {
+        description: "Its access key has stopped working. You can restore it from Forms for 30 days.",
+        duration: 12_000,
+        action: { label: "Undo", onClick: () => void restoreDeletedForm(qc, deleted) },
+      });
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const pause = useMutation({
+    mutationFn: () => api.forms.setPaused(form.id, true),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.form(form.id) });
+      qc.invalidateQueries({ queryKey: qk.forms });
+      toast.success("Form paused", { description: "It turns new messages away until you resume it. Its key and submissions stay as they are." });
     },
     onError: (e) => toast.error(errorMessage(e)),
   });
   return (
-    <FormSection id="danger" title="Danger zone" description="Copy this form, or delete it for good." danger>
+    <FormSection id="danger" title="Danger zone" description="Copy this form, or delete it. A deleted form can be restored for 30 days." danger>
       <ul className="border-t border-white/[0.06]">
         <li className="flex flex-col gap-3 border-b border-white/[0.06] py-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
@@ -423,14 +438,85 @@ function DangerSection({ form }: { form: FormDetail }) {
             <Copy aria-hidden="true" /> <SwapLabel labels={["Duplicate", "Duplicating…"]} active={dup.isPending ? 1 : 0} />
           </Button>
         </li>
-        <DeleteRow name={form.name} pending={del.isPending} onDelete={() => del.mutate()} />
+        <DeleteRow
+          form={form}
+          pending={del.isPending}
+          deleted={del.isSuccess}
+          onDelete={() => del.mutate()}
+          pausing={pause.isPending}
+          onPause={() => pause.mutate()}
+        />
       </ul>
     </FormSection>
   );
 }
 
-/** Delete without a dialog: the button opens an inline confirm in the card; typing the form name arms the red button. */
-function DeleteRow({ name, pending, onDelete }: { name: string; pending: boolean; onDelete: () => void }) {
+/** "a", "a and b", "a, b and c"; null for an empty list. */
+const andList = (items: string[]) => (items.length ? new Intl.ListFormat("en-GB", { type: "conjunction" }).format(items) : null);
+
+/** Inside the delete box: whether a website still sends this form messages, with Pause as the gentler option. */
+function FormInUse({ form, open, pausing, onPause }: { form: FormDetail; open: boolean; pausing: boolean; onPause: () => void }) {
+  // `open` turns false once the form is deleted: the box renders once more before the page goes, and the usage of a
+  // deleted form is a 404.
+  const usage = useQuery({ queryKey: qk.formUsage(form.id), queryFn: () => api.forms.usage(form.id), enabled: open, staleTime: 30_000 });
+  if (!open) return null;
+  if (usage.isPending) return <p className="text-[13px]/5 text-fog">Checking whether a website uses this form…</p>;
+  if (!usage.data) return null; // could not check: the warning below still applies
+  const u = usage.data.usage;
+  const pages = andList(u.sources.map((x) => pageLabel(x.url)).filter((x): x is string => !!x));
+  const setUpFor = andList([...new Set([...u.allowedDomains, ...(hostOf(u.website) ? [hostOf(u.website)!] : [])])]);
+  if (u.last30Days === 0) {
+    return (
+      <p className="text-[13px]/5 text-fog [overflow-wrap:anywhere]">
+        No messages in the last 30 days{setUpFor ? `. It's set up for ${setUpFor}` : ""}.
+      </p>
+    );
+  }
+  const when = fmtRelative(u.lastSubmissionAt).toLowerCase();
+  // One message: "…in the last 30 days, 2 hours ago, from a.com/contact." More: "…the last one 2 hours ago. They came from a.com and b.com."
+  const got =
+    u.last30Days === 1
+      ? `It got 1 message in the last 30 days, ${when}${pages ? `, from ${pages}` : ""}.`
+      : `It got ${count(u.last30Days, "message")} in the last 30 days, the last one ${when}.${pages ? ` They came from ${pages}.` : ""}`;
+  return (
+    <div className="rounded-[8px] border border-soft-amber/20 bg-soft-amber/[0.05] p-3 text-[13px]/5 text-mist">
+      <p className="[overflow-wrap:anywhere]">
+        <span className="font-[590] text-soft-amber">A website uses this form.</span> {got}
+        {!pages && setUpFor ? ` It's set up for ${setUpFor}.` : ""} Deleting it turns those visitors away.
+      </p>
+      {form.status === "active" && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
+          <Button type="button" variant="secondary" size="xs" className="max-md:h-11 max-md:px-3" onClick={onPause} disabled={pausing}>
+            <Pause aria-hidden="true" /> <SwapLabel labels={["Pause instead", "Pausing…"]} active={pausing ? 1 : 0} />
+          </Button>
+          <span className="text-fog">Pausing stops new messages but keeps everything, and you can resume any time.</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Delete without a dialog: the button opens an inline confirm in the card; typing the form name arms the red button.
+ * The confirm says whether a website still uses the form (owner incident, Dec 2026: a live contact form was deleted
+ * in a cleanup because nothing on this screen said it was in use) and offers Pause instead.
+ */
+function DeleteRow({
+  form,
+  pending,
+  deleted,
+  onDelete,
+  pausing,
+  onPause,
+}: {
+  form: FormDetail;
+  pending: boolean;
+  deleted: boolean;
+  onDelete: () => void;
+  pausing: boolean;
+  onPause: () => void;
+}) {
+  const name = form.name;
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -461,7 +547,9 @@ function DeleteRow({ name, pending, onDelete }: { name: string; pending: boolean
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <p className="text-sm/5 font-[510] text-mist">Delete form</p>
-          <p className="text-[13px]/5 text-fog">The access key stops working at once and its submissions are removed.</p>
+          <p className="text-[13px]/5 text-fog">
+            Its access key stops working at once. You can restore the form for 30 days, then it and its submissions are removed for good.
+          </p>
         </div>
         <Button
           ref={triggerRef}
@@ -489,10 +577,12 @@ function DeleteRow({ name, pending, onDelete }: { name: string; pending: boolean
             }
           }}
         >
+          <FormInUse form={form} open={open && !deleted} pausing={pausing} onPause={() => { onPause(); close(); }} />
           <p className="flex items-start gap-2 text-[13px]/5 text-soft-red">
             <TriangleAlert className="icon-line size-4 shrink-0" aria-hidden="true" />
             <span>
-              This deletes <span className="font-[590] [overflow-wrap:anywhere]">{name}</span> and all its submissions. You can&apos;t undo it.
+              This deletes <span className="font-[590] [overflow-wrap:anywhere]">{name}</span>. Any site using its access key can&apos;t send messages
+              anymore. You can restore it from Forms for 30 days. After that, the form and its submissions are removed for good.
             </span>
           </p>
           <Field id={`${uid}-name`} label="Type the form name to confirm">

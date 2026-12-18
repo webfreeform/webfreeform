@@ -32,7 +32,7 @@ import { uploadAppRoutes } from "./routes/uploads";
 import { formSettingsSchema } from "./validation";
 import { AppError } from "./errors";
 import { isLocalRequest } from "../devLogin";
-import { createForm, deleteForm, duplicateForm, getFormDetail, listForms, setFormPaused, updateFormSettings } from "./forms";
+import { createForm, deleteForm, duplicateForm, formUsage, getFormDetail, listDeletedForms, listForms, restoreForm, setFormPaused, updateFormSettings } from "./forms";
 import { deleteSubmissions, getSubmission, listSubmissions, markSpam } from "./submissions";
 
 
@@ -160,7 +160,10 @@ export const appApi = new Hono<AppEnv>()
       return c.json({ ok: true as const, form }, 201);
     },
   )
+  // Registered before /api/app/forms/:id: Hono runs the first matching route, so "deleted" is never read as an id.
+  .get("/api/app/forms/deleted", async (c) => c.json({ ok: true as const, forms: await listDeletedForms(c.env, owner(c).id) }))
   .get("/api/app/forms/:id", async (c) => c.json({ ok: true as const, form: await getFormDetail(c.env, owner(c).id, c.req.param("id")) }))
+  .get("/api/app/forms/:id/usage", async (c) => c.json({ ok: true as const, usage: await formUsage(c.env, owner(c).id, c.req.param("id")) }))
   .patch("/api/app/forms/:id/settings", v("json", formSettingsSchema), async (c) => {
     const form = await updateFormSettings(c.env, owner(c), c.req.param("id"), c.req.valid("json"));
     return c.json({ ok: true as const, form });
@@ -176,6 +179,10 @@ export const appApi = new Hono<AppEnv>()
   .delete("/api/app/forms/:id", async (c) => {
     await deleteForm(c.env, owner(c).id, c.req.param("id"));
     return c.json({ ok: true as const });
+  })
+  .post("/api/app/forms/:id/restore", async (c) => {
+    const form = await restoreForm(c.env, owner(c), c.req.param("id"));
+    return c.json({ ok: true as const, form });
   })
 
   // ---------------------------------------------------------------- submissions

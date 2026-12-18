@@ -2,10 +2,12 @@ import { encryptSecret } from "../crypto";
 import type { Env } from "../env";
 import { isDev } from "../env";
 import { isCaptchaTestSecret } from "../captcha";
-import { newId } from "../ids";
+import { newId, ulid } from "../ids";
 import { AppError, bad, notFound, optText, optUrl } from "./errors";
 import { getPlan } from "./plans";
-import { expiresAtForForm } from "../retention";
+import { DAY_MS, expiresAtForForm, GRACE_PERIOD_DAYS } from "../retention";
+import { deliverableRecipients } from "../forms";
+import { parseAllowedDomains } from "../origin";
 import { looksLikeEmail } from "../parse";
 import { featureLimits, EMAIL_TEMPLATES, SPAM_LEVELS, type EmailTemplate, type RecipientDelivery, type SpamLevel } from "./features";
 import {
@@ -13,10 +15,13 @@ import {
   CONDITION_OPS_WITH_VALUE,
   CUSTOM_TEMPLATE_MAX_BYTES,
   RETENTION_OPTIONS,
+  type DeletedFormSummary,
   type FormDetail,
   type FormSummary,
+  type FormUsage,
   type RecipientCondition,
   type RecipientRule,
+  type RestoreFormResult,
 } from "./types";
 import { sanitizeEmailHtml, utf8Bytes } from "../email/customHtml";
 import { conditionFromRow } from "../notifications/rules";
@@ -814,12 +819,135 @@ export async function setFormPaused(env: Env, ownerId: string, formId: string, p
   await invalidateForm(env, current.access_key);
 }
 
-/** Soft delete: the KV entry goes at once; the purge job removes submissions later. */
-export async function deleteForm(env: Env, ownerId: string, formId: string) {
+/**
+ * Soft delete: the KV entry goes at once, so /submit answers "this form was deleted" within a minute. The row stays
+ * for GRACE_PERIOD_DAYS, during which restoreForm brings it back with the same key; then the purge job removes it.
+ */
+export async function deleteForm(env: Env, ownerId: string, formId: string, now = Date.now()) {
   const current = await formRow(env, ownerId, formId);
-  const now = Date.now();
-  await env.DB.prepare(`UPDATE forms SET deleted_at = ?3, updated_at = ?3 WHERE id = ?1 AND owner_id = ?2 AND deleted_at IS NULL`)
-    .bind(formId, ownerId, now)
-    .run();
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE forms SET deleted_at = ?3, updated_at = ?3 WHERE id = ?1 AND owner_id = ?2 AND deleted_at IS NULL`).bind(
+      formId,
+      ownerId,
+      now,
+    ),
+    // A fresh deletion starts with no "still in use" history (and a fresh email allowance).
+    env.DB.prepare(`DELETE FROM deleted_form_hits WHERE form_id = ?1`).bind(formId),
+  ]);
   await invalidateForm(env, current.access_key);
+}
+
+/** Forms deleted inside the grace period, newest first, with what sites sent them since. */
+export async function listDeletedForms(env: Env, ownerId: string, now = Date.now()): Promise<DeletedFormSummary[]> {
+  const { results } = await env.DB.prepare(
+    `SELECT f.id, f.name, f.website, f.deleted_at, f.submission_count, h.hits, h.last_at AS hit_at, h.last_from AS hit_from
+       FROM forms f LEFT JOIN deleted_form_hits h ON h.form_id = f.id
+      WHERE f.owner_id = ?1 AND f.deleted_at IS NOT NULL AND f.deleted_at > ?2
+      ORDER BY f.deleted_at DESC, f.id DESC LIMIT 200`,
+  )
+    .bind(ownerId, now - GRACE_PERIOD_DAYS * DAY_MS)
+    .all<{
+      id: string; name: string; website: string | null; deleted_at: number; submission_count: number;
+      hits: number | null; hit_at: number | null; hit_from: string | null;
+    }>();
+  return results.map((r) => ({
+    id: r.id,
+    name: r.name,
+    website: r.website,
+    deletedAt: r.deleted_at,
+    restoreUntil: r.deleted_at + GRACE_PERIOD_DAYS * DAY_MS,
+    submissionCount: r.submission_count,
+    missed: r.hits && r.hit_at ? { count: r.hits, lastAt: r.hit_at, from: r.hit_from } : null,
+  }));
+}
+
+/**
+ * Undo a delete inside the grace period. The form comes back exactly as it was, with the same access key, so a
+ * site that still has the key starts working again without any change. If a newer form took the name meanwhile,
+ * the restored one is called "Name (restored)". Restoring a live form is a no-op (double click, second tab).
+ */
+export async function restoreForm(env: Env, owner: { id: string; plan: string }, formId: string, now = Date.now()): Promise<RestoreFormResult> {
+  const row = await env.DB.prepare(`SELECT id, name, access_key, deleted_at FROM forms WHERE id = ?1 AND owner_id = ?2`)
+    .bind(formId, owner.id)
+    .first<{ id: string; name: string; access_key: string; deleted_at: number | null }>();
+  if (!row) throw notFound("Form not found.");
+  const cutoff = now - GRACE_PERIOD_DAYS * DAY_MS;
+  const done = async (name: string) => ({
+    id: row.id,
+    name,
+    accessKey: row.access_key,
+    renamed: name !== row.name,
+    deliverableRecipients: (await deliverableRecipients(env, row.id)).length,
+  });
+  if (row.deleted_at === null) return done(row.name);
+  if (row.deleted_at <= cutoff) throw new AppError(410, `The ${GRACE_PERIOD_DAYS} days to restore this form have passed.`);
+
+  const plan = await getPlan(env, owner.plan);
+  const limit = plan.maxForms;
+  const overLimit = () => new AppError(403, `Your plan allows ${limit} forms. Delete one to restore this one.`);
+  const liveForms = async () =>
+    (await env.DB.prepare(`SELECT COUNT(*) AS n FROM forms WHERE owner_id = ?1 AND deleted_at IS NULL`).bind(owner.id).first<{ n: number }>())?.n ?? 0;
+  if (limit !== null && (await liveForms()) >= limit) throw overLimit();
+
+  // "Contact" if it is free, else "Contact (restored)", "Contact (restored 2)"… A create or rename can take the name
+  // between the check and the update; then the next free name is tried once more (the restore box has no name field).
+  const restoredName = async () =>
+    firstFreeName(row.name, await takenNames(env, owner.id), (n) => (n === 1 ? "" : n === 2 ? " (restored)" : ` (restored ${n - 1})`));
+  const attempt = (name: string) =>
+    guardName(name, () =>
+      env.DB.batch([
+        // The plan limit is checked inside the update, so two restores (or a restore and a create) at once can't both pass it.
+        env.DB.prepare(
+          `UPDATE forms SET deleted_at = NULL, name = ?3, updated_at = ?4
+            WHERE id = ?1 AND owner_id = ?2 AND deleted_at IS NOT NULL AND deleted_at > ?5
+              AND (?6 IS NULL OR (SELECT COUNT(*) FROM forms WHERE owner_id = ?2 AND deleted_at IS NULL) < ?6)`,
+        ).bind(formId, owner.id, name, now, cutoff, limit),
+        // Only once the form is live again: a form that stays deleted keeps its counts (and its email limit).
+        env.DB.prepare(`DELETE FROM deleted_form_hits WHERE form_id = ?1 AND EXISTS (SELECT 1 FROM forms WHERE id = ?1 AND deleted_at IS NULL)`).bind(formId),
+      ]),
+    );
+  let name = await restoredName();
+  let res;
+  try {
+    [res] = await attempt(name);
+  } catch (e) {
+    if (!(e instanceof AppError) || e.status !== 409) throw e;
+    name = await restoredName();
+    [res] = await attempt(name);
+  }
+  if (!res.meta.changes) {
+    // Restored in another tab meanwhile (fine), over the plan limit after all, or the purge job got there first.
+    const again = await env.DB.prepare(`SELECT name, deleted_at FROM forms WHERE id = ?1 AND owner_id = ?2`)
+      .bind(formId, owner.id)
+      .first<{ name: string; deleted_at: number | null }>();
+    if (again && again.deleted_at === null) return done(again.name);
+    if (again && again.deleted_at !== null && again.deleted_at > cutoff && limit !== null && (await liveForms()) >= limit) throw overLimit();
+    throw new AppError(410, `The ${GRACE_PERIOD_DAYS} days to restore this form have passed.`);
+  }
+  await invalidateForm(env, row.access_key); // drops the "deleted" answer /submit had cached
+  return done(name);
+}
+
+/** For the delete box: is a website still using this form? */
+export async function formUsage(env: Env, ownerId: string, formId: string, now = Date.now()): Promise<FormUsage> {
+  const r = await formRow(env, ownerId, formId);
+  // Submission ids are time-ordered ULIDs, so "the last 30 days" is an id range on idx_submissions_form_inbox.
+  const floor = `sub_${ulid(now - 30 * DAY_MS).slice(0, 10)}`;
+  const [recent, sources, stored] = await env.DB.batch([
+    env.DB.prepare(`SELECT COUNT(*) AS n, MAX(created_at) AS last FROM submissions WHERE form_id = ?1 AND is_spam = 0 AND id >= ?2`).bind(formId, floor),
+    env.DB.prepare(
+      `SELECT site_url AS url, COUNT(*) AS n FROM submissions
+        WHERE form_id = ?1 AND is_spam = 0 AND id >= ?2 AND site_url IS NOT NULL AND site_url <> ''
+        GROUP BY site_url ORDER BY n DESC, site_url LIMIT 3`,
+    ).bind(formId, floor),
+    env.DB.prepare(`SELECT COUNT(*) AS n FROM submissions WHERE form_id = ?1`).bind(formId),
+  ]);
+  return {
+    last30Days: Number((recent.results[0] as { n: number } | undefined)?.n ?? 0),
+    lastSubmissionAt: (recent.results[0] as { last: number | null } | undefined)?.last ?? r.last_submission_at,
+    sources: (sources.results as { url: string; n: number }[]).map((s) => ({ url: s.url, count: s.n })),
+    allowedDomains: parseAllowedDomains(r.allowed_domains) ?? [],
+    website: r.website,
+    stored: Number((stored.results[0] as { n: number } | undefined)?.n ?? 0),
+  };
 }

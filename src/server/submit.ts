@@ -1,7 +1,8 @@
 import type { Context } from "hono";
 import { verifyCaptcha } from "./captcha";
 import type { Env, PendingSubmission } from "./env";
-import { loadForm } from "./forms";
+import { lookupKey, normalizeAccessKey } from "./forms";
+import { keyError, MALFORMED_KEY, recordDeletedFormHit, sendingPage, type KeyError } from "./deletedForms";
 import { newId } from "./ids";
 import { checkOrigin, pickRedirect, hostOf } from "./origin";
 import { looksLikeEmail, oneLine, ParseError, parseSubmission, RESERVED } from "./parse";
@@ -16,12 +17,21 @@ import { sourceMetaFrom } from "./source";
 
 type C = Context<{ Bindings: Env }>;
 
-/** Access keys are UUIDs. Anything else is rejected before any KV or D1 lookup (R-IN-6). */
-const ACCESS_KEY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 // Errors are JSON for every content type, matching the Web3Forms error shape (the one exception: the
 // over-quota answer to a plain HTML form post is a short HTML page, see overQuota()).
 const fail = (c: C, status: 400 | 403 | 413, message: string) => c.json({ success: false, message }, status);
+/** Key errors also carry a stable `code`, so a script can tell a deleted form from a typo. */
+const keyFail = (c: C, e: KeyError) => c.json({ success: false, message: e.message, code: e.code }, e.status);
+
+/** Work that may finish after the response (Workers waitUntil). Tests have no execution context: it just runs. */
+function inBackground(c: C, p: Promise<unknown>) {
+  const safe = p.catch((e) => console.error("Background task failed", e instanceof Error ? e.message : String(e)));
+  try {
+    c.executionCtx.waitUntil(safe);
+  } catch {
+    void safe;
+  }
+}
 
 /**
  * Rate limited: 429 + Retry-After. JSON clients get the usual error shape. A plain HTML form post gets a short
@@ -75,13 +85,23 @@ export async function handleSubmit(c: C) {
   const { raw, wantsJson, files } = parsed;
 
   // 3. Resolve the key: format check, per-key limiter, then KV/D1.
-  const accessKey = (c.req.param("key") ?? raw.access_key ?? raw.apikey ?? "").trim();
-  if (!accessKey) return fail(c, 400, "Missing access_key. Add a hidden access_key field to your form.");
-  if (!ACCESS_KEY_RE.test(accessKey)) return fail(c, 400, "Invalid access key. Copy it again from your dashboard.");
-  if (!(await allow(c.env.RL_SUBMIT_KEY, accessKey.toLowerCase()))) return tooMany(c);
+  //    Keys are compared in lower case: D1 matches text exactly and keys are stored in lower case.
+  const rawKey = (c.req.param("key") ?? raw.access_key ?? raw.apikey ?? "").trim();
+  if (!rawKey) return fail(c, 400, "Missing access_key. Add a hidden access_key field to your form.");
+  const accessKey = normalizeAccessKey(rawKey);
+  if (!accessKey) return keyFail(c, MALFORMED_KEY);
+  if (!(await allow(c.env.RL_SUBMIT_KEY, accessKey))) return tooMany(c);
 
-  const form = await loadForm(c.env, accessKey);
-  if (!form) return fail(c, 400, "Invalid access key. Copy it again from your dashboard.");
+  const found = await lookupKey(c.env, accessKey);
+  if (found.kind !== "live") {
+    // A site still posting to a deleted form: count it and maybe tell the owner, after the response. Bots that
+    // fill the honeypot field are not counted.
+    if (found.kind === "deleted" && !honeypotTripped(raw.botcheck)) {
+      inBackground(c, recordDeletedFormHit(c.env, found, sendingPage(c.req.header("referer"), c.req.header("origin"))));
+    }
+    return keyFail(c, keyError(found));
+  }
+  const form = found.form;
   if (form.status !== "active") return fail(c, 403, "This form is not accepting submissions right now.");
 
   // 4. Origin allow-list (forms.allowed_domains).

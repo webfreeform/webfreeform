@@ -1,7 +1,8 @@
 import { Hono, type Context } from "hono";
 import { safeFilename } from "../app/validation";
 import type { Env } from "../env";
-import { loadForm } from "../forms";
+import { lookupKey, normalizeAccessKey } from "../forms";
+import { keyError, MALFORMED_KEY, type KeyError } from "../deletedForms";
 import { newId } from "../ids";
 import { checkOrigin, hostOf } from "../origin";
 import { ParseError, readCapped } from "../parse";
@@ -29,13 +30,13 @@ export const uploadRoutes = new Hono<{ Bindings: Env }>();
 
 type C = Context<{ Bindings: Env }>;
 
-const ACCESS_KEY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Upload tokens one form may have outstanding (not yet attached) per hour (04-security.md rate limits). */
 export const FORM_UPLOADS_PER_HOUR = 100;
 /** Room for the multipart framing and the presigned-style fields around the file part. */
 const MULTIPART_OVERHEAD = 64 * 1024;
 
 const fail = (c: C, status: 400 | 403 | 404 | 410 | 413 | 503, message: string) => c.json({ success: false, message }, status);
+const keyFail = (c: C, e: KeyError) => c.json({ success: false, message: e.message, code: e.code }, e.status);
 const tooMany = (c: C) => {
   c.header("Retry-After", "60");
   return c.json({ success: false, message: TOO_MANY }, 429);
@@ -51,8 +52,8 @@ uploadRoutes.get("/upload", async (c) => {
   }
 
   const q = c.req.query();
-  const accessKey = (q.id ?? "").trim();
-  if (!ACCESS_KEY_RE.test(accessKey)) return fail(c, 400, "Invalid access key. Copy it again from your dashboard.");
+  const accessKey = normalizeAccessKey(q.id);
+  if (!accessKey) return keyFail(c, MALFORMED_KEY);
   const rawName = (q.file ?? "").slice(0, 1000);
   if (!rawName.trim()) return fail(c, 400, "Missing file name.");
   const filename = safeFilename(rawName);
@@ -66,8 +67,9 @@ uploadRoutes.get("/upload", async (c) => {
     if (size === 0) return fail(c, 400, sniffMessage({ ok: false, reason: "empty" }, filename));
   }
 
-  const form = await loadForm(c.env, accessKey);
-  if (!form) return fail(c, 400, "Invalid access key. Copy it again from your dashboard.");
+  const found = await lookupKey(c.env, accessKey);
+  if (found.kind !== "live") return keyFail(c, keyError(found)); // the submission that follows records a deleted-form hit
+  const form = found.form;
   if (form.status !== "active") return fail(c, 403, "This form is not accepting submissions right now.");
   const origin = c.req.header("origin") ?? c.req.header("referer") ?? null;
   const originCheck = checkOrigin(origin, form.allowedDomains, form.allowServerSide, hostOf(c.env.APP_ORIGIN));
