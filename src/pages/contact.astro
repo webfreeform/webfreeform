@@ -1,7 +1,7 @@
 ---
 /**
  * Contact page. Uses our own form backend (dogfooding): posts to /submit.
- * Dev: the demo access key from src/server/dev.ts. Production: see TODO below.
+ * Dev: the demo access key from src/server/dev.ts. Production: src/data/contactForm.mjs or WFF_CONTACT_ACCESS_KEY.
  */
 import { env } from "cloudflare:workers";
 import ReadingPage from "../layouts/ReadingPage.astro";
@@ -12,15 +12,16 @@ import Figure from "../components/site/Figure.astro";
 import Callout from "../components/blog/Callout.astro";
 import ProseFaq from "../components/reading/ProseFaq.astro";
 import { DEMO_ACCESS_KEY, seedDemo } from "../server/dev";
+import { contactAccessKey } from "../data/contactForm.mjs";
 import { SITE } from "../data/site";
 import { faqPageLd, pageLd } from "../lib/seo";
 
 const dev = env.ENVIRONMENT === "development";
 if (dev) await seedDemo(env).catch((e) => console.error("seedDemo failed", e));
 
-// Access key of the "WebfreeForm website contact" form (owner's account, allowed domain webfreeform.com). Public by design.
-const PRODUCTION_CONTACT_KEY: string | null = "d2140f5c-b7cc-4a99-ad41-a1266b6a20fb";
-const accessKey = dev ? DEMO_ACCESS_KEY : PRODUCTION_CONTACT_KEY;
+// webfreeform.com uses its built-in key (src/data/contactForm.mjs, checked before every deploy and once a day).
+// A self-hosted site sets WFF_CONTACT_ACCESS_KEY; without one the form below shows as not set up.
+const accessKey = dev ? DEMO_ACCESS_KEY : contactAccessKey({ contactKey: env.CONTACT_ACCESS_KEY, siteHost: env.SITE_HOST });
 
 const topics = [
   { value: "general", label: "General question" },

@@ -19,6 +19,12 @@ export interface Env {
   /** Full origins (scheme + host). Production: https://app.<domain> and https://<domain>. Empty in dev (use the request origin). */
   APP_ORIGIN?: string;
   SITE_ORIGIN?: string;
+  /** Access key of the site's own contact form (WFF_CONTACT_ACCESS_KEY). Empty on webfreeform.com: src/data/contactForm.mjs has it. */
+  CONTACT_ACCESS_KEY?: string;
+  /** Form keys checked once a day (WFF_WATCH_FORM_KEYS): "key" or "label=key", comma or newline separated (src/server/watch.ts). */
+  WATCH_FORM_KEYS?: string;
+  /** Where the daily check reports problems (WFF_WATCH_ALERT_TO). Empty = each form's owner. */
+  WATCH_ALERT_TO?: string;
   /** Google OAuth client for Better Auth. Empty strings in dev disable Google sign-in. Secret in production. */
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;

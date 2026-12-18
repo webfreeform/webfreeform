@@ -22,7 +22,10 @@ import * as entrypoint from "./src/worker.ts" with { type: "cf-worker" };
  *   WFF_GOOGLE_PICKER_API_KEY  Google Picker browser key (public, restricted to the app origin)
  *   WFF_GOOGLE_PROJECT_NUMBER  Google Cloud project number (Picker appId)
  *   WFF_TELEGRAM_BOT_USERNAME  bot username without "@"; the token is the TELEGRAM_BOT_TOKEN Worker secret
- *   WFF_BUILD_OFFLINE  "true" leaves out the Workers AI binding, so the build needs no Cloudflare credentials (CI)
+ *   WFF_CONTACT_ACCESS_KEY  access key of the site's own /contact form (webfreeform.com: built in, src/data/contactForm.mjs)
+ *   WFF_WATCH_FORM_KEYS  form keys to check once a day, "key" or "label=key", comma separated (src/server/watch.ts)
+ *   WFF_WATCH_ALERT_TO  email for the daily check's report. Empty = each form's owner (admins for keys with no owner)
+ *   WFF_BUILD_OFFLINE  "true" leaves out the Workers AI binding, so the build (CI) and `pnpm dev` need no Cloudflare credentials
  *   CLOUDFLARE_ACCOUNT_ID is read by cf itself.
  */
 const env = (name: string): string | undefined => {
@@ -61,7 +64,8 @@ export default defineConfig(({ mode }) => {
           // File uploads (local R2 simulation in .cloudflare/state).
           UPLOADS: bindings.r2({ name: "webfreeform-uploads" }),
           // Workers AI always runs on Cloudflare, also in dev (needs a signed-in cf); a failed call is ignored (fail open).
-          AI: bindings.ai(),
+          // WFF_BUILD_OFFLINE=true leaves it out, so dev also starts without Cloudflare credentials.
+          ...(env("WFF_BUILD_OFFLINE") === "true" ? {} : { AI: bindings.ai() }),
           ENVIRONMENT: bindings.text("development"),
           // Empty: auth code falls back to the request origin, and Google sign-in is off unless set in .dev.vars.
           APP_ORIGIN: bindings.text(""),
@@ -137,6 +141,10 @@ export default defineConfig(({ mode }) => {
         APP_HOST: bindings.text(appHost),
         APP_ORIGIN: bindings.text(`https://${appHost}`),
         SITE_ORIGIN: bindings.text(`https://${siteHost}`),
+        // The site's own contact form and the daily check of form keys (src/server/watch.ts). All optional.
+        CONTACT_ACCESS_KEY: bindings.text(env("WFF_CONTACT_ACCESS_KEY") ?? ""),
+        WATCH_FORM_KEYS: bindings.text(env("WFF_WATCH_FORM_KEYS") ?? ""),
+        WATCH_ALERT_TO: bindings.text(env("WFF_WATCH_ALERT_TO") ?? ""),
         // Google OAuth client (Better Auth). The ID is public; the secret is a Worker secret.
         GOOGLE_CLIENT_ID: bindings.text(env("WFF_GOOGLE_CLIENT_ID") ?? ""),
         GOOGLE_CLIENT_SECRET: bindings.secret(),

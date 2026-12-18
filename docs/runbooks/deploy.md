@@ -32,6 +32,9 @@ Production values that differ between installations are read from environment va
 | `WFF_KV_ID` | unset (provisioned) | KV namespace ID for `CACHE` |
 | `WFF_MAIL_FROM` | `notifications@notify.<site>` | From address. It must be on an onboarded sending domain. |
 | `WFF_GOOGLE_CLIENT_ID` | empty (Google sign-in off) | Google OAuth client ID for Better Auth. It is public, so it is a text binding. |
+| `WFF_CONTACT_ACCESS_KEY` | empty (built in for webfreeform.com) | Access key of your site's own `/contact` form. Without one the page shows the form as not set up. |
+| `WFF_WATCH_FORM_KEYS` | empty | Form keys to check once a day: `key` or `label=key`, comma separated. The contact form's key is always checked. |
+| `WFF_WATCH_ALERT_TO` | empty (each form's owner) | Where the daily check sends its report. Without it, keys with no owner left go to the site's admins. |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | — | Read by `cf` itself |
 
 **Pin the IDs after the first deploy.** `cf deploy` can provision missing resources, but it does not write their IDs back. Once the D1 database and KV namespace exist, set `WFF_D1_ID` and `WFF_KV_ID` so later deploys always bind to the same resources.
@@ -236,8 +239,11 @@ From a laptop:
 
 ```sh
 export CLOUDFLARE_ACCOUNT_ID=... WFF_D1_ID=... WFF_KV_ID=...
+node tools/check-site-keys.mjs
 ./node_modules/.bin/cf deploy --prebuilt --message "manual $(git rev-parse --short HEAD)"
 ```
+
+`tools/check-site-keys.mjs` reads production D1 and stops if the contact page's form is deleted, paused, blocked or missing, because that build would turn every visitor away. Keys in `WFF_WATCH_FORM_KEYS` only print warnings. `pnpm run deploy` and the GitHub workflow run it for you. In an emergency, `WFF_SKIP_KEY_CHECK=true` deploys without it.
 
 From GitHub: Actions > **Deploy** > Run workflow on `main` (`.github/workflows/deploy.yml`). The workflow refuses any other branch.
 

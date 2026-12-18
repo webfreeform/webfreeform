@@ -17,7 +17,8 @@
     "check": "astro check && pnpm --filter @webfreeform/dashboard exec tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "db:migrate:remote": "cf d1 migrations apply $WFF_D1_ID",
-    "deploy": "pnpm build && cf deploy --prebuilt"
+    "check:keys": "node tools/check-site-keys.mjs",
+    "deploy": "node tools/check-site-keys.mjs && pnpm build && cf deploy --prebuilt"
   },
   "dependencies": {
     "@astrojs/cloudflare": "15.0.0",

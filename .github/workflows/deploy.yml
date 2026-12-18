@@ -9,6 +9,7 @@ name: Deploy
 #   WFF_D1_ID              production D1 database ID (migrations need the ID)
 # Optional repository variables (Settings > Variables), defaults in cloudflare.config.ts:
 #   WFF_SITE_HOST, WFF_API_HOST, WFF_APP_HOST, WFF_KV_ID, WFF_MAIL_FROM, WFF_GOOGLE_CLIENT_ID
+#   WFF_CONTACT_ACCESS_KEY, WFF_WATCH_FORM_KEYS, WFF_WATCH_ALERT_TO (form keys checked before deploy and daily)
 # SECRET_KEY and captcha secrets are Worker secrets, set once by hand (docs/runbooks/deploy.md), never here.
 on:
   workflow_dispatch:
@@ -42,6 +43,9 @@ jobs:
       WFF_APP_HOST: ${{ vars.WFF_APP_HOST }}
       WFF_MAIL_FROM: ${{ vars.WFF_MAIL_FROM }}
       WFF_GOOGLE_CLIENT_ID: ${{ vars.WFF_GOOGLE_CLIENT_ID }}
+      WFF_CONTACT_ACCESS_KEY: ${{ vars.WFF_CONTACT_ACCESS_KEY }}
+      WFF_WATCH_FORM_KEYS: ${{ vars.WFF_WATCH_FORM_KEYS }}
+      WFF_WATCH_ALERT_TO: ${{ vars.WFF_WATCH_ALERT_TO }}
     steps:
       # Supply chain (T66): actions are pinned to full commit SHAs. This job holds the Cloudflare token.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -71,6 +75,12 @@ jobs:
         run: |
           test -n "$WFF_D1_ID" || { echo "WFF_D1_ID secret is not set"; exit 1; }
           ./node_modules/.bin/cf d1 migrations apply "$WFF_D1_ID"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      - name: Check the form keys this site depends on
+        run: node tools/check-site-keys.mjs
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
