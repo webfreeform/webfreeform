@@ -5,7 +5,7 @@ section: Building forms
 order: 3
 navTitle: JavaScript / AJAX
 seoTitle: "JavaScript Form Submit With fetch (AJAX, JSON) | WebfreeForm"
-updated: 2026-12-13
+updated: 2026-12-18
 ---
 
 A JavaScript form submit keeps the visitor on the page: you stop the browser's normal post, send the fields with fetch, and show your own message when the answer comes back. WebfreeForm accepts both FormData and JSON from fetch, and answers in JSON when you ask for it. This page covers both formats, the full response shape, every error the API can return, and a complete example with a timeout, a disabled button and a message that screen readers announce.
@@ -100,7 +100,8 @@ Errors always have this shape:
 | Status | Message | Cause |
 |---|---|---|
 | 400 | `Missing access_key. Add a hidden access_key field to your form.` | No key in the body or URL. |
-| 400 | `Invalid access key. Copy it again from your dashboard.` | The key is not a UUID, or does not match any form. |
+| 400 | `Invalid access key. Copy it again from your dashboard.` | The key is not a UUID. |
+| 400 | `Invalid access key. No form uses this key, so check it against the key on your form's Setup page.` | No form has this key. |
 | 400 | `The form has no fields to send.` | Only reserved fields were sent. |
 | 400 | `Too many fields (max 100).` | More than 100 distinct field names. |
 | 400 | `Invalid JSON body.` | The JSON could not be parsed. |
@@ -111,6 +112,8 @@ Errors always have this shape:
 | 403 | `This form is not accepting submissions right now.` | The form is paused or blocked. |
 | 403 | `This form only accepts submissions from its allowed websites.` | The form has allowed domains and the request sent no `Origin` or `Referer`. |
 | 403 | `This website is not allowed to use this form. Add it to the form's allowed domains.` | The page's domain is not on the form's allowed domains list. |
+| 410 | `This form was deleted, so the message was not sent. If it's your form, you can restore it from your WebfreeForm dashboard.` | The form, or its owner's account, was deleted less than 30 days ago. Restoring it brings back the same key. |
+| 410 | `This form was deleted for good, so the message was not sent. Its owner needs to make a new form and use its access key.` | The form was deleted more than 30 days ago. |
 | 413 | `Request body is too large.` | URL-encoded or JSON body over 1 MB, or a multipart body over 10 MB. |
 | 413 | `The submission is too large.` | All field names and values together come to more than 64,000 bytes. |
 | 429 | `Too many requests. Please wait a while and try again.` | A rate limit was hit. The response has `Retry-After: 60`. |

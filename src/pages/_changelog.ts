@@ -18,6 +18,32 @@ export interface ChangelogEntry {
 
 export const entries: ChangelogEntry[] = [
   {
+    date: "2026-12-18",
+    id: "2026-12-18-restore",
+    version: "v1.1",
+    title: "Restore Deleted Forms, And A Clear Answer For Deleted Keys",
+    summary:
+      "A deleted form can now be restored for 30 days with the same access key, and we tell you when a website still sends messages to a form you deleted.",
+    items: [
+      "Restore: deleted forms stay under Forms > Recently deleted for 30 days. Restoring one brings back its settings, its submissions and the same access key, so the sites that use it work again without changes. Right after a delete, the message has an Undo button.",
+      "Before you delete a form, the confirm box shows how many messages it got in the last 30 days and from which sites, and offers to pause it instead.",
+      "A deleted form's key gets its own answer now: \"This form was deleted\", with HTTP 410 and the code form_deleted, where it used to say \"Invalid access key\". Every access key error has a code, listed in the POST /submit reference.",
+      "When a website still sends messages to a form you deleted, we email you (at most three times, at most once a day) and show a notice on the Forms page. Three days before a deleted form is removed for good, we send one last email if a site used it that week.",
+      "Access keys pasted in capital letters work.",
+      "Self-hosting: WFF_CONTACT_ACCESS_KEY sets your own contact page's key, and WFF_WATCH_FORM_KEYS has the keys your sites use checked once a day. A deploy stops if the contact page's form is deleted or paused.",
+    ],
+  },
+  {
+    date: "2026-12-18",
+    version: "v1.0",
+    title: "Add One Email To Many Forms",
+    summary: "A linked email can now be added to many forms at once, or taken off them, from Linked emails in the dashboard.",
+    items: [
+      "Each verified email has a Choose forms list. Tick forms to send their submissions to that email, and untick them to stop.",
+      "Forms that already have as many recipients as your plan allows, and forms that need this email as their only To recipient, are skipped, and the message names them.",
+    ],
+  },
+  {
     date: "2026-12-15",
     id: "2026-12-15-paid-plans",
     title: "Pro And Agency Are On Sale",

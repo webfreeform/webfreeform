@@ -5,7 +5,7 @@ section: Reference
 order: 1
 navTitle: POST /submit
 seoTitle: "Form Submission API Reference: POST /submit | WebfreeForm"
-updated: 2026-12-13
+updated: 2026-12-18
 ---
 
 The WebfreeForm form submission API is one endpoint, `POST /submit`, and it is the form action URL for every HTML form, fetch call and HTTP client that sends us data. This page is the full reference: the URLs, the request formats and headers, how fields are read, every response with examples, the rate limits and monthly quota, and the CORS rules. To read submissions from your own server, use the [submissions API](/docs/reference/submissions-api).
@@ -191,6 +191,7 @@ Every error is JSON, whatever the request format, except the monthly-limit page 
 |---|---|
 | 400 | `Missing access_key. Add a hidden access_key field to your form.` |
 | 400 | `Invalid access key. Copy it again from your dashboard.` |
+| 400 | `Invalid access key. No form uses this key, so check it against the key on your form's Setup page.` |
 | 400 | `The form has no fields to send.` |
 | 400 | `Too many fields (max 100).` |
 | 400 | `Too many files. Send at most 5.` |
@@ -204,12 +205,23 @@ Every error is JSON, whatever the request format, except the monthly-limit page 
 | 403 | `This form is not accepting submissions right now.` |
 | 403 | `This form only accepts submissions from its allowed websites.` |
 | 403 | `This website is not allowed to use this form. Add it to the form's allowed domains.` |
+| 410 | `This form was deleted, so the message was not sent. If it's your form, you can restore it from your WebfreeForm dashboard.` |
+| 410 | `This form was deleted for good, so the message was not sent. Its owner needs to make a new form and use its access key.` |
 | 413 | `Request body is too large.` |
 | 413 | `The files are too large. Send at most 10 MB in total.` |
 | 413 | `This form can't take more files this month.` |
 | 429 | `Too many requests. Please wait a while and try again.` |
 | 429 | `This form has reached its monthly submission limit, so your message was not sent. Please try again next month or contact the site owner another way.` |
 | 500 | `Something went wrong on our side. Please try again.` |
+
+Access key errors also carry a `code`, so a script can tell a typo from a deleted form without matching the message text:
+
+| `code` | Status | When |
+|---|---|---|
+| `invalid_key` | 400 | The key is not a UUID. |
+| `unknown_key` | 400 | No form uses the key. |
+| `form_deleted` | 410 | The form, or the account it belongs to, was deleted in the last 30 days. Its owner can restore it with the same key. |
+| `form_purged` | 410 | The form was deleted more than 30 days ago and removed for good. |
 
 A full error response looks like this:
 

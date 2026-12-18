@@ -5,7 +5,7 @@ section: Help
 order: 2
 navTitle: FAQ And Troubleshooting
 seoTitle: "WebfreeForm FAQ: Common Questions And Error Fixes"
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 
 This WebfreeForm FAQ answers the questions people ask most before and after connecting their first form, then lists every error message the submit endpoint returns with the usual cause and fix. Error messages are quoted exactly as the API sends them, so you can search this page for the text you see.
@@ -124,7 +124,15 @@ The request had no key. Check that the hidden input is inside the `<form>` eleme
 
 ### "Invalid access key"
 
-The key is not a valid UUID or does not match a form. Copy it again from the dashboard, and check for stray spaces or a missing character. If you deleted and recreated a form, use the new key.
+The key is not a valid UUID, or no form uses it. Copy it again from the form's **Setup** page and check for stray spaces or a missing character. Capital letters are fine. If you replaced the form with a new one, use the new form's key.
+
+### "This form was deleted"
+
+Someone deleted the form behind this key. For 30 days you can restore it under **Forms > Recently deleted**, and it comes back with the same access key, so the page needs no change. While it stays deleted, we email the owner when a website still sends it messages: at most three emails, no more than one a day.
+
+You get the same answer when the owner asked to delete their whole account. Signing in again within 30 days restores the account, and its forms work again.
+
+After 30 days the form is removed for good and the answer changes to "This form was deleted for good". The page then needs the key of a new form.
 
 ### "The form has no fields to send"
 

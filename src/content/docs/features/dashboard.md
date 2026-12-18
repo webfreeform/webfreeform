@@ -5,7 +5,7 @@ section: Features
 order: 4
 navTitle: Dashboard
 seoTitle: "Form Submissions Dashboard And Retention | WebfreeForm"
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 
 The WebfreeForm form submissions dashboard is where you create forms, copy access keys and read everything people send you. Every accepted submission is stored there as well as emailed, so you can search it, star or archive it, add notes for your team, move it out of spam or export it to CSV or JSON until your plan's retention period ends.
@@ -176,7 +176,7 @@ The **Settings** tab is split into sections, each with its own Save button:
 
 All of these work on every plan, including Free. Saving a section clears the cached copy of the form that the submit endpoint reads, so changes apply straight away.
 
-Pausing a form makes the submit endpoint answer `403 This form is not accepting submissions right now.` Submissions already received stay where they are. Duplicating a form copies its settings, recipients and saved captcha secret under a new access key, without the submissions. Deleting a form stops its access key at once and removes its submissions.
+Pausing a form makes the submit endpoint answer `403 This form is not accepting submissions right now.` Submissions already received stay where they are. Duplicating a form copies its settings, recipients and saved captcha secret under a new access key, without the submissions. Deleting a form stops its access key at once. For 30 days you can restore it under **Forms > Recently deleted**, with its settings, its submissions and the same access key, so the sites that use it work again without changes. After that the form and its submissions are removed for good. Before you delete, the confirm box shows whether a website sent the form messages in the last 30 days.
 
 The [spam protection guide](/docs/features/spam-protection) explains each switch in that section, and [email notifications](/docs/features/email-notifications) covers recipients and the From name.
 
