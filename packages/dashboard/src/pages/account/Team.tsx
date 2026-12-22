@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Mail, Plus, Trash2, X } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { ConfirmDialog } from "../../components/app/ConfirmDialog";
@@ -12,10 +12,10 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Field } from "../../components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
-import { api, errorMessage, type MeData, type TeamData, type TeamMember, type TeamRole } from "../../lib/api";
+import { api, errorMessage, setWorkspaceId, type MeData, type TeamData, type TeamMember, type TeamRole } from "../../lib/api";
 import { qk, useMe } from "../../lib/queries";
 import { fmtDate } from "../../lib/utils";
-import { ROLE_LABEL, setWorkspaceId } from "../../lib/workspace";
+import { ROLE_LABEL } from "../../lib/workspace";
 
 type Invitable = Exclude<TeamRole, "owner">;
 const ROLE_HELP = "Admins manage forms, settings, integrations and linked emails. Members can read forms and submissions.";
@@ -272,8 +272,8 @@ function InviteForm({ disabled, onDone }: { disabled: boolean; onDone: () => voi
 }
 
 function WorkspaceName({ current }: { current: string }) {
-  const [name, setName] = useState(current);
-  useEffect(() => setName(current), [current]);
+  const [typed, setName] = useState<string | null>(null);
+  const name = typed ?? current;
   const qc = useQueryClient();
   const save = useMutation({
     mutationFn: () => api.team.rename(name.trim()),

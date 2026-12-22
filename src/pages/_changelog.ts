@@ -18,6 +18,22 @@ export interface ChangelogEntry {
 
 export const entries: ChangelogEntry[] = [
   {
+    date: "2026-12-22",
+    version: "v1.3",
+    title: "Fixes From A Full Code Review",
+    summary: "We went through the whole code base and fixed what we found in email delivery, billing, form settings and the docs.",
+    items: [
+      "Email delivery: when a step fails after a submission is stored, its notification, integrations and autoresponse are tried again, and nothing that already went out is queued twice. A submission you delete in the meantime stays deleted.",
+      "Files sent with a submission are kept for 24 hours until it is stored, so a late retry still finds them.",
+      "Billing: Cancel stops the renewal of every subscription on the account. If Dodo Payments can't be reached when an account is deleted, we keep trying until its renewal is stopped.",
+      "Form settings: saving one section keeps your unsaved changes in the others. Allowed domains keep *.example.com, which covers every subdomain.",
+      "Submissions: bulk actions work on more than 100 rows at a time, and the submissions list in the API answers much faster on large accounts.",
+      "wff.js: resetting a form also clears its uploaded files and captcha. Adding the script tag again scans the page for new forms.",
+      "Docs: corrected the rate limits (120 requests a minute per access key, and a one-hour block for an IP address that goes over its limit twice within 10 minutes) and the retry times.",
+      "Self-hosting: apply migration 0026 before you deploy. It adds two indexes.",
+    ],
+  },
+  {
     date: "2026-12-20",
     version: "v1.2",
     title: "See Which Websites Use Your Form",

@@ -40,7 +40,7 @@ const faq = [
   },
   {
     q: "What Happens If Someone Floods My Form?",
-    a: "One IP address gets 20 submissions a minute before it is blocked for an hour, and one form gets about 60 a minute from everyone combined. Spam that gets through those limits is caught by the honeypot, your captcha or the content filter, and spam doesn't count towards your monthly limit.",
+    a: "One IP address gets 20 submissions a minute and is blocked for an hour if it keeps going over. One form gets about 120 a minute from everyone combined. Spam that gets through those limits is caught by the honeypot, your captcha or the content filter, and spam doesn't count towards your monthly limit.",
   },
   {
     q: "Can I Keep My Data In A Specific Region?",
@@ -112,8 +112,8 @@ const description =
     before we read the body or touch the database.
   </p>
   <ol>
-    <li><strong>IP rate limit.</strong> 20 submissions a minute per IP address. An address that goes over is blocked for an hour, checked from the request headers before the body is read.</li>
-    <li><strong>Key check.</strong> The access key must be a UUID before we look it up, then 60 submissions a minute per key apply.</li>
+    <li><strong>IP rate limit.</strong> 20 submissions a minute per IP address. An address that goes over it again within 10 minutes is blocked for an hour. This is checked from the request headers, before the body is read.</li>
+    <li><strong>Key check.</strong> The access key must be a UUID before we look it up, then 120 submissions a minute per key apply.</li>
     <li><strong>Size limits.</strong> At most 100 fields, 10,000 characters per value and a 1 MB body. Anything larger is rejected.</li>
     <li><strong>Allowed domains.</strong> If you list domains, posts from other sites get a 403 error.</li>
     <li><strong>Honeypot.</strong> A bot that fills the hidden botcheck field gets a normal success reply, and nothing is stored.</li>

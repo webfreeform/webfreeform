@@ -78,7 +78,7 @@ Yes. Switch on **Accept file uploads** in the form's settings, under **Files and
 
 ### Where Is My Data Stored, And For How Long?
 
-On Cloudflare's network, in a D1 database. On the Free plan, submissions are kept for 30 days and spam for 7 days, then deleted automatically. Paid plans will keep submissions for 1 year. If you need full control, [self-host](/docs/self-hosting/cloudflare). The [data handling reference](/docs/help/security-privacy) lists exactly what we store.
+On Cloudflare's network, in a D1 database. On the Free plan, submissions are kept for 30 days and spam for 7 days, then deleted automatically. Pro and Agency keep submissions for 1 year. If you need full control, [self-host](/docs/self-hosting/cloudflare). The [data handling reference](/docs/help/security-privacy) lists exactly what we store.
 
 ### Can I Keep Submissions For Less Time?
 
@@ -160,7 +160,7 @@ The secret key saved for the form can't be used. Paste it again in the form's **
 
 ### "Too many requests"
 
-A rate limit tripped: 20 submissions a minute from one IP address, or 60 a minute for one access key. The response has `Retry-After: 60`. Tripping the per-IP limit blocks that IP for an hour, which usually means a script or test loop is resubmitting. See [rate limits](/docs/reference/submit-api#rate-limits-and-the-monthly-limit).
+A rate limit tripped: 20 submissions a minute from one IP address, or 120 a minute for one access key. `Retry-After` in the response says how many seconds to wait. An IP that goes over its limit again within 10 minutes is blocked for an hour, which usually means a script or test loop is resubmitting. See [rate limits](/docs/reference/submit-api#rate-limits-and-the-monthly-limit).
 
 ### "This form has reached its monthly submission limit"
 

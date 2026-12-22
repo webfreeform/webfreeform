@@ -185,7 +185,7 @@ Preview builds run on different hostnames and often have a different `baseURL`. 
 - It works on `localhost` but not on the live site. Add the live domain to **Allowed domains**; localhost is always accepted, which hides the problem until you deploy.
 - The redirect is ignored. Check that `baseURL` uses the same host as the live site. `www.example.com` and `example.com` are different hosts.
 - `Missing access_key. Add a hidden access_key field to your form.` The `params` key name in the config doesn't match the one in the partial, so the value rendered empty. View the page source to check.
-- `429 Too many requests`. One visitor sent more than 20 posts in a minute (that address is then blocked for an hour), the form got more than 60 in a minute, or your account reached its monthly limit. See [pricing](/pricing).
+- `429 Too many requests`. One visitor sent more than 20 posts in a minute (that address is blocked for an hour if it keeps going), the form got more than 120 in a minute, or your account reached its monthly limit. See [pricing](/pricing).
 - The notification lands in junk. Mark it as not spam and add the sender to your contacts; see [contact form emails going to spam](/docs/help/emails-in-spam).
 
 The [submit API reference](/docs/reference/submit-api#errors) lists every error message.

@@ -5,8 +5,9 @@ import { DatabaseSync } from "node:sqlite";
 /**
  * Minimal D1 stand-in on Node's built-in SQLite, with every migration applied. Enough of the D1 API for the
  * server modules under test: prepare().bind().first/all/run and batch() (one transaction).
- * Not a full emulation: D1-specific limits (100 bound parameters, statement time) are not enforced.
+ * D1's limit of 100 bound values per query is enforced; its statement time limit is not.
  */
+const MAX_BOUND = 100;
 const MIGRATIONS = join(import.meta.dirname, "../../../migrations");
 
 class Stmt {
@@ -16,6 +17,7 @@ class Stmt {
     private params: unknown[] = [],
   ) {}
   bind(...params: unknown[]) {
+    if (params.length > MAX_BOUND) throw new Error(`D1_ERROR: too many SQL variables (${params.length} of ${MAX_BOUND})`);
     return new Stmt(this.db, this.sql, params);
   }
   private exec() {
@@ -47,6 +49,11 @@ export function createD1() {
   for (const f of readdirSync(MIGRATIONS).filter((n) => n.endsWith(".sql")).sort()) {
     db.exec(readFileSync(join(MIGRATIONS, f), "utf8"));
   }
+  return { db, d1: wrapD1(db) };
+}
+
+/** The D1 API over any SQLite handle. */
+export function wrapD1(db: DatabaseSync): D1Database {
   const d1 = {
     prepare: (sql: string) => new Stmt(db, sql),
     async batch(stmts: Stmt[]) {
@@ -64,7 +71,7 @@ export function createD1() {
       }
     },
   };
-  return { db, d1: d1 as unknown as D1Database };
+  return d1 as unknown as D1Database;
 }
 
 /** In-memory KV with the calls the server code uses. */
@@ -113,6 +120,8 @@ export function insertSubmission(
   db.prepare(
     `INSERT INTO submissions (id, form_id, owner_id, created_at, expires_at, is_spam, fields) VALUES (?, ?, ?, ?, ?, ?, '{}')`,
   ).run(s.id, s.form, s.owner, s.createdAt, s.expiresAt, s.spam ? 1 : 0);
+  // The form's badges move with it, as when the consumer stores one.
+  db.prepare(`UPDATE forms SET ${s.spam ? "spam_count = spam_count" : "submission_count = submission_count"} + 1 WHERE id = ?`).run(s.form);
 }
 
 export { DAY };

@@ -1,22 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { useNavigate } from "react-router";
-import { currentWorkspaceId, WORKSPACE_STORAGE_KEY, type MeData, type TeamRole } from "./api";
+import { currentWorkspaceId, setWorkspaceId, type MeData, type TeamRole } from "./api";
 
 /**
- * Team workspaces (WP6). The selected workspace is an owner id in localStorage; api.ts sends it as
- * X-Workspace-Id on every call and the server checks membership (src/server/team.ts). The server is the
- * authority: /me says which workspace it actually used.
+ * Team workspaces (WP6). Each tab has its selected workspace, an owner id kept in api.ts, which sends it as
+ * X-Workspace-Id on every call; the server checks membership (src/server/team.ts). The server is the authority:
+ * /me says which workspace it actually used.
  */
-
-export function setWorkspaceId(ownerId: string | null) {
-  try {
-    if (ownerId) localStorage.setItem(WORKSPACE_STORAGE_KEY, ownerId);
-    else localStorage.removeItem(WORKSPACE_STORAGE_KEY);
-  } catch {
-    /* private mode: stays in the own workspace */
-  }
-}
 
 /** Forget a stored choice the server did not honour (removed from the team, owner gone) or that is the user's own. */
 export function syncStoredWorkspace(me: MeData) {

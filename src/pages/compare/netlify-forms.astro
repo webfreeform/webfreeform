@@ -58,7 +58,7 @@ const snippet = `<!-- Before: handled by Netlify at deploy time -->
 <!-- After: works on any host -->
 <form action="${SITE.endpoint}" method="POST">
   <input type="hidden" name="access_key" value="YOUR_ACCESS_KEY">
-  <input type="checkbox" name="botcheck" class="hidden">`;
+  <input type="checkbox" name="botcheck" style="display:none" tabindex="-1" autocomplete="off">`;
 
 const causes = [
   "Form detection is off. Turn it on under Forms, then redeploy. Submissions are only accepted after a deploy that was scanned.",

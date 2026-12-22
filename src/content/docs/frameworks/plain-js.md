@@ -188,7 +188,7 @@ The form needs nothing from your host, so any static host works: upload the HTML
 - A field is missing from the email. Give the input a `name`, and keep it inside the `<form>`.
 - The browser shows JSON after submitting. That is an error message for the visitor; read it. A common one is `Invalid access key`.
 - The redirect is ignored. Use a full `https://` URL on the same host as the form.
-- `429 Too many requests`: more than 20 posts a minute from one visitor (then blocked for an hour), more than 60 a minute to the form, or the account used its monthly submissions. See [pricing](/pricing).
+- `429 Too many requests`: more than 20 posts a minute from one visitor (blocked for an hour if they keep going), more than 120 a minute to the form, or the account used its monthly submissions. See [pricing](/pricing).
 - The email went to junk. See [contact form emails going to spam](/docs/help/emails-in-spam).
 
 ## FAQ

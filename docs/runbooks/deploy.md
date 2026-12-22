@@ -314,7 +314,7 @@ Then:
 ## 11. Limits that apply (approximate; check the current docs)
 
 - Rate limiting binding: counts per Cloudflare location, periods of 10 s or 60 s only.
-  - `RL_SUBMIT_IP` is 20/60 s per hashed IP. Going over it blocks the IP for 1 hour in KV.
-  - `RL_SUBMIT_KEY` is 60/60 s per access key. Going over it returns 429 with no block.
+  - `RL_SUBMIT_IP` is 20/60 s per hashed IP. Going over it leaves a strike for 10 minutes; going over it again in that time blocks the IP for 1 hour in KV.
+  - `RL_SUBMIT_KEY` is 120/60 s per access key. Going over it returns 429 with no block.
 - KV is eventually consistent. A new IP block can take up to about 60 s to reach other locations.
-- Queue: `maxRetries: 5`, after which messages go to `wff-jobs-dlq`. Nothing consumes the DLQ yet. Inspect it in the dashboard.
+- Queue: `maxRetries: 5`, with 20 s, 2 min, 15 min, 2 h and 12 h between tries (`JOB_RETRY_DELAYS_S` in `src/server/consumer.ts`), after which messages go to `wff-jobs-dlq`. Nothing consumes the DLQ yet. Inspect it in the dashboard.

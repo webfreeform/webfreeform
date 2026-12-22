@@ -64,12 +64,17 @@ function requireConfig(env: Env, userId: string): BillingConfig {
   return cfg;
 }
 
-/** The account's current subscription in this mode: a granting one first, then the newest. */
+/** SQL: pays for a plan now (same list as GRANTING), and will be charged again. */
+const GRANTING_SQL = `status IN (${[...GRANTING].map((s) => `'${s}'`).join(", ")})`;
+const RENEWING_SQL = `${GRANTING_SQL} AND cancel_at_period_end = 0`;
+
+/** The account's current subscription in this mode: the one that renews, else one still running, else the newest. */
 async function currentSubscription(env: Env, cfg: BillingConfig, userId: string): Promise<SubRow | null> {
-  const { results } = await env.DB.prepare(`SELECT * FROM subscriptions WHERE user_id = ?1 AND mode = ?2 ORDER BY updated_at DESC`)
+  return env.DB.prepare(
+    `SELECT * FROM subscriptions WHERE user_id = ?1 AND mode = ?2 ORDER BY (${RENEWING_SQL}) DESC, (${GRANTING_SQL}) DESC, created_at DESC, id DESC LIMIT 1`,
+  )
     .bind(userId, cfg.mode)
-    .all<SubRow>();
-  return results.find((r) => GRANTING.has(r.status)) ?? results[0] ?? null;
+    .first<SubRow>();
 }
 
 export async function getBillingState(env: Env, userId: string): Promise<BillingState> {
@@ -107,8 +112,9 @@ export async function startCheckout(
   if ((!current || !GRANTING.has(current.status)) && existing) {
     // A payment whose webhook hasn't arrived yet: pick it up now so we switch it instead of selling a second plan.
     const q = new URLSearchParams({ customer_id: existing, status: "active", page_size: "10" });
+    const asked = Date.now();
     const live = await dodo<{ items?: DodoSubscription[] }>(cfg, "GET", `/subscriptions?${q}`);
-    for (const s of live.items ?? []) await applySubscription(env, cfg, s, Date.now(), user.id);
+    for (const s of live.items ?? []) await applySubscription(env, cfg, s, asked, user.id);
     current = await currentSubscription(env, cfg, user.id);
   }
   if (current && GRANTING.has(current.status)) {
@@ -154,7 +160,9 @@ export async function setRenewal(env: Env, userId: string, keepGoing: boolean): 
   const cfg = requireConfig(env, userId);
   const current = await currentSubscription(env, cfg, userId);
   if (!current || !GRANTING.has(current.status)) throw new AppError(404, "There is no paid plan to change.");
-  await dodo(cfg, "PATCH", `/subscriptions/${encodeURIComponent(current.id)}`, { cancel_at_next_billing_date: !keepGoing });
+  if (keepGoing) await dodo(cfg, "PATCH", `/subscriptions/${encodeURIComponent(current.id)}`, { cancel_at_next_billing_date: false });
+  // Cancel means no more charges at all, so a duplicate that is still renewing stops too.
+  else await stopRenewals(env, cfg, userId, true);
   await syncSubscription(env, userId, current.id);
   const fresh = await env.DB.prepare(`SELECT * FROM subscriptions WHERE id = ?1`).bind(current.id).first<SubRow>();
   return toView(fresh!);
@@ -169,6 +177,7 @@ export async function syncSubscription(env: Env, userId: string, subscriptionId:
   if (!cfg) return null;
   if (!/^sub_[A-Za-z0-9_-]{3,64}$/.test(subscriptionId)) throw new AppError(400, "That subscription id doesn't look right.");
   let sub: DodoSubscription;
+  const asked = Date.now();
   try {
     sub = await dodo<DodoSubscription>(cfg, "GET", `/subscriptions/${encodeURIComponent(subscriptionId)}`);
   } catch (err) {
@@ -177,7 +186,7 @@ export async function syncSubscription(env: Env, userId: string, subscriptionId:
   }
   const owner = await ownerOf(env, cfg, sub);
   if (owner !== userId) throw new AppError(404, "Subscription not found.");
-  await applySubscription(env, cfg, sub, Date.now(), userId);
+  await applySubscription(env, cfg, sub, asked, userId);
   const row = await env.DB.prepare(`SELECT * FROM subscriptions WHERE id = ?1`).bind(subscriptionId).first<SubRow>();
   return row ? toView(row) : null;
 }
@@ -201,7 +210,10 @@ async function ownerOf(env: Env, cfg: BillingConfig, sub: DodoSubscription): Pro
   return c?.user_id ?? null;
 }
 
-/** Store the subscription's state (skipping anything older than what we have) and re-derive the account's plan. */
+/**
+ * Store the subscription's state (skipping anything older than what we have) and re-derive the account's plan.
+ * `eventAt` is when we asked Dodo, not when the answer came: of two overlapping requests the later one is newer.
+ */
 export async function applySubscription(env: Env, cfg: BillingConfig, sub: DodoSubscription, eventAt: number, knownUser?: string) {
   const userId = knownUser ?? (await ownerOf(env, cfg, sub));
   if (!userId) {
@@ -262,20 +274,43 @@ export async function applySubscription(env: Env, cfg: BillingConfig, sub: DodoS
 }
 
 /**
- * Two paying subscriptions on one account (two tabs, or buying again before the first webhook): keep the newest,
- * stop the others renewing, and log it so the extra payment can be refunded by hand in Dodo.
+ * Tell Dodo not to renew one subscription, and remember it. When Dodo refuses, ask how the subscription stands: one it
+ * no longer knows, or that has ended without us hearing of it, can't charge anyone. Anything else is a real failure.
  */
-async function stopDuplicates(env: Env, cfg: BillingConfig, userId: string, keepId: string) {
+async function stopRenewal(env: Env, cfg: BillingConfig, id: string) {
+  const path = `/subscriptions/${encodeURIComponent(id)}`;
+  let status: string | null = null;
+  try {
+    await dodo(cfg, "PATCH", path, { cancel_at_next_billing_date: true });
+  } catch (err) {
+    if (!(err instanceof DodoError)) throw err;
+    if (err.status !== 404) {
+      const sub = await dodo<DodoSubscription>(cfg, "GET", path);
+      if (GRANTING.has(sub.status) && !sub.cancel_at_next_billing_date) throw err;
+      status = sub.status;
+    }
+  }
+  await env.DB.prepare(`UPDATE subscriptions SET status = COALESCE(?3, status), cancel_at_period_end = 1, updated_at = ?2 WHERE id = ?1`)
+    .bind(id, Date.now(), status)
+    .run();
+}
+
+/**
+ * Two renewing subscriptions on one account (two tabs, or buying again before the first webhook): keep the newest,
+ * stop the others renewing, and log it so the extra payment can be refunded by hand in Dodo. One that is already set
+ * to end is no duplicate, and an event about it must never touch the one that was kept. `appliedId` breaks a tie.
+ */
+async function stopDuplicates(env: Env, cfg: BillingConfig, userId: string, appliedId: string) {
   const { results } = await env.DB.prepare(
-    `SELECT id FROM subscriptions WHERE user_id = ?1 AND mode = ?2 AND id <> ?3 AND status IN ('active', 'past_due') AND cancel_at_period_end = 0`,
+    `SELECT id FROM subscriptions WHERE user_id = ?1 AND mode = ?2 AND ${RENEWING_SQL} ORDER BY created_at DESC, id = ?3 DESC`,
   )
-    .bind(userId, cfg.mode, keepId)
+    .bind(userId, cfg.mode, appliedId)
     .all<{ id: string }>();
-  for (const r of results) {
-    console.error("billing: duplicate subscription, refund the extra payment in Dodo", { userId, kept: keepId, stopped: r.id });
+  const [kept, ...extra] = results;
+  for (const r of extra) {
+    console.error("billing: duplicate subscription, refund the extra payment in Dodo", { userId, kept: kept!.id, stopped: r.id });
     try {
-      await dodo(cfg, "PATCH", `/subscriptions/${encodeURIComponent(r.id)}`, { cancel_at_next_billing_date: true });
-      await env.DB.prepare(`UPDATE subscriptions SET cancel_at_period_end = 1, updated_at = ?2 WHERE id = ?1`).bind(r.id, Date.now()).run();
+      await stopRenewal(env, cfg, r.id);
     } catch (err) {
       console.error("billing: couldn't stop the duplicate subscription", r.id, err instanceof Error ? err.message : String(err));
     }
@@ -300,22 +335,44 @@ export async function recomputePlan(env: Env, cfg: BillingConfig, userId: string
   }
 }
 
-/** Account deletion: stop renewals. The paid period runs out; nothing more is charged. Best effort. */
-export async function stopRenewalsForDeletion(env: Env, userId: string) {
-  const cfg = billingConfig(env);
-  if (!cfg) return;
-  const { results } = await env.DB.prepare(`SELECT id, status, cancel_at_period_end FROM subscriptions WHERE user_id = ?1 AND mode = ?2`)
+/** Stop every renewal of an account: the paid period runs out and nothing more is charged. False when one couldn't be stopped. */
+async function stopRenewals(env: Env, cfg: BillingConfig, userId: string, orThrow = false): Promise<boolean> {
+  const { results } = await env.DB.prepare(`SELECT id FROM subscriptions WHERE user_id = ?1 AND mode = ?2 AND ${RENEWING_SQL}`)
     .bind(userId, cfg.mode)
-    .all<{ id: string; status: string; cancel_at_period_end: number }>();
+    .all<{ id: string }>();
+  let all = true;
   for (const s of results) {
-    if (!GRANTING.has(s.status) || s.cancel_at_period_end) continue;
     try {
-      await dodo(cfg, "PATCH", `/subscriptions/${encodeURIComponent(s.id)}`, { cancel_at_next_billing_date: true });
-      await env.DB.prepare(`UPDATE subscriptions SET cancel_at_period_end = 1, updated_at = ?2 WHERE id = ?1`).bind(s.id, Date.now()).run();
+      await stopRenewal(env, cfg, s.id);
     } catch (err) {
-      console.error("billing: couldn't stop renewal on account deletion", s.id, err instanceof Error ? err.message : String(err));
+      if (orThrow) throw err;
+      console.error("billing: couldn't stop a renewal", s.id, err instanceof Error ? err.message : String(err));
+      all = false;
     }
   }
+  return all;
+}
+
+/** Account deletion: no more charges. False when Dodo couldn't be told; the cron tries again (below). */
+export async function stopRenewalsForDeletion(env: Env, userId: string): Promise<boolean> {
+  const cfg = billingConfig(env);
+  return cfg ? stopRenewals(env, cfg, userId) : true;
+}
+
+/** Cron: deleted accounts that still renew, because Dodo didn't answer when the account was deleted. */
+export async function retryRenewalsOfDeletedAccounts(env: Env, limit = 10): Promise<{ stopped: number }> {
+  const cfg = billingConfig(env);
+  if (!cfg) return { stopped: 0 };
+  const { results } = await env.DB.prepare(
+    // Random order, so accounts that keep failing can't hold up the others.
+    `SELECT user_id FROM subscriptions WHERE mode = ?1 AND ${RENEWING_SQL}
+        AND user_id IN (SELECT id FROM users WHERE deleted_at IS NOT NULL) GROUP BY user_id ORDER BY random() LIMIT ?2`,
+  )
+    .bind(cfg.mode, limit)
+    .all<{ user_id: string }>();
+  let stopped = 0;
+  for (const r of results) if (await stopRenewals(env, cfg, r.user_id)) stopped++;
+  return { stopped };
 }
 
 // ------------------------------------------------------------------------------------------------ webhook
@@ -352,9 +409,10 @@ export async function handleDodoWebhook(env: Env, req: Request): Promise<Respons
     // newer change (a failed fetch answers 500 and Dodo retries).
     const id = String(event.data.subscription_id);
     if (!/^sub_[A-Za-z0-9_-]{3,64}$/.test(id)) return Response.json({ ok: true });
+    // Stamped with the time we asked, like a sync: the newest request wins.
+    const asked = Date.now();
     const fresh = await dodo<DodoSubscription>(cfg, "GET", `/subscriptions/${encodeURIComponent(id)}`);
-    // Stamped with our fetch time, like a sync: every write is Dodo's state at that moment, and the newest fetch wins.
-    await applySubscription(env, cfg, fresh, Date.now());
+    await applySubscription(env, cfg, fresh, asked);
   }
   // payment.*, refund.*, dispute.*: subscription.* events carry the state that matters; nothing else to do here.
   await env.DB.prepare(`INSERT OR IGNORE INTO billing_events (id, type, received_at) VALUES (?1, ?2, ?3)`).bind(id, type.slice(0, 64), Date.now()).run();

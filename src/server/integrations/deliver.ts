@@ -1,7 +1,7 @@
 import { featureLimits } from "../app/features";
 import type { DeliveryRecord } from "../app/types";
 import type { Env, Job, JobOutcome, PendingSubmission } from "../env";
-import { newId, ulid } from "../ids";
+import { idAt, newId } from "../ids";
 import { emailLinkOrigin } from "../unsubscribe";
 import { listSubmissionAttachments } from "../uploads";
 import { integrationAvailability, isIntegrationAvailable } from "./availability";
@@ -56,10 +56,13 @@ export function retryDelay(attempts: number): number | null {
 /** Pending = not ready to deliver yet (Telegram chat waiting for its code, Sheets waiting for a spreadsheet). */
 export const isPending = (row: Pick<IntegrationRow, "config_public">) => parsePublic(row).pending === "true";
 
+/** A queued delivery runs within seconds, and one waiting for a rate limit moves its date every minute. */
+const LOST_AFTER_MS = 10 * 60_000;
+
 export async function enqueueIntegrationDeliveries(env: Env, s: PendingSubmission): Promise<void> {
   if (s.isSpam) return;
   const owner = await formOwner(env, s.formId);
-  if (!owner || owner.deleted_at) return;
+  if (!owner) return;
   const limits = featureLimits(owner.plan).integrations;
   if (!limits.enabled) return;
   const available = integrationAvailability(env);
@@ -87,9 +90,26 @@ export async function enqueueIntegrationDeliveries(env: Env, s: PendingSubmissio
   const chosen = targets.slice(0, Math.min(MAX_TARGETS, limits.maxPerForm));
   if (chosen.length === 0) return;
   const now = Date.now();
+  // A retried ingest: keep the deliveries it already logged. They are done, queued or on their own retries. Only one
+  // that is long overdue and was never tried has lost its queue job (a crash below), so it gets a new one.
+  const logged = await env.DB.prepare(
+    `SELECT id, integration_id, status = 'retrying' AND attempts = 0 AND next_retry_at <= ?2 AS lost
+       FROM deliveries WHERE submission_id = ?1 AND integration_id IS NOT NULL`,
+  )
+    .bind(s.id, now - LOST_AFTER_MS)
+    .all<{ id: string; integration_id: string; lost: number }>();
+  const before = new Map(logged.results.map((d) => [d.integration_id, d]));
   const jobs: { body: Job }[] = [];
   const inserts = [];
+  const added: string[] = [];
+  const push = (integrationId: string, deliveryId: string) =>
+    jobs.push({ body: { t: "deliver", submissionId: s.id, formId: s.formId, integrationId, deliveryId, origin: s.linkOrigin ?? null } });
   for (const r of chosen) {
+    const old = before.get(r.id);
+    if (old) {
+      if (old.lost === 1) push(r.id, old.id);
+      continue;
+    }
     const id = newId("dlv", now);
     inserts.push(
       env.DB.prepare(
@@ -97,10 +117,18 @@ export async function enqueueIntegrationDeliveries(env: Env, s: PendingSubmissio
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'retrying', 0, ?7, ?7, ?7)`,
       ).bind(id, s.formId, s.id, r.id, r.type, targetHost(r.type, parsePublic(r)), now),
     );
-    jobs.push({ body: { t: "deliver", submissionId: s.id, formId: s.formId, integrationId: r.id, deliveryId: id, origin: s.linkOrigin ?? null } });
+    added.push(id);
+    push(r.id, id);
   }
-  await env.DB.batch(inserts);
-  await env.JOBS.sendBatch(jobs);
+  if (inserts.length) await env.DB.batch(inserts);
+  if (jobs.length === 0) return;
+  try {
+    await env.JOBS.sendBatch(jobs);
+  } catch (err) {
+    // Not queued, so not logged either: the retried ingest starts these again.
+    await env.DB.prepare(`DELETE FROM deliveries WHERE id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(added)).run();
+    throw err;
+  }
 }
 
 /** The submission as integrations see it, or null when it is gone, is spam or belongs to another form. */
@@ -181,7 +209,7 @@ export async function disableIntegration(env: Env, row: IntegrationRow, reason: 
     .bind(row.id, now)
     .run();
   const owner = await formOwner(env, row.form_id);
-  if (owner && !owner.deleted_at) {
+  if (owner) {
     await notifyIntegrationDisabled(env, { email: owner.email, formId: row.form_id, formName: owner.form_name, type: row.type, reason, origin, integrationId: row.id }).catch(() => {});
   }
 }
@@ -191,7 +219,7 @@ async function formRateLimited(env: Env, formId: string, now: number): Promise<b
   const r = await env.DB.prepare(
     `SELECT COUNT(*) AS n FROM deliveries WHERE form_id = ?1 AND id > ?2 AND integration_id IS NOT NULL AND attempts > 0 AND updated_at > ?3`,
   )
-    .bind(formId, `dlv_${ulid(now - 13 * 3_600_000).slice(0, 10)}`, now - 60_000)
+    .bind(formId, idAt("dlv", now - 13 * 3_600_000), now - 60_000)
     .first<{ n: number }>();
   return (r?.n ?? 0) >= FORM_DELIVERIES_PER_MINUTE;
 }
@@ -226,7 +254,7 @@ export async function handleDeliverJob(env: Env, job: Extract<Job, { t: "deliver
   if (isPending(row)) return skip("The integration is not set up yet.");
   if (!isIntegrationAvailable(env, row.type)) return skip("Not available on this server yet.");
   const owner = await formOwner(env, job.formId);
-  if (!owner || owner.deleted_at) return skip("The form was deleted.");
+  if (!owner) return skip("The form was deleted or blocked.");
   const limits = featureLimits(owner.plan).integrations;
   if (!limits.enabled || !limits.types.includes(row.type)) return skip("Integrations are not part of your plan.");
   const payload = await buildPayload(env, job.formId, job.submissionId, job.origin ?? null);

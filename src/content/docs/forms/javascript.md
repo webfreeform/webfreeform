@@ -19,7 +19,7 @@ We answer with JSON when either of these is true:
 
 Otherwise a successful post gets a 303 redirect, which is what a normal HTML form wants. So when you send FormData from JavaScript, always add the Accept header. Without it, fetch follows the redirect to an HTML thank-you page on another site, and your code gets an error or a page of HTML instead of JSON.
 
-Errors are JSON whatever you sent. The one exception is the monthly limit: a plain HTML post (no JSON asked for) gets a short HTML page with status 429, so a visitor without JavaScript sees a readable message.
+Errors are JSON whatever you sent. The one exception is a 429: a plain HTML post (no JSON asked for) gets a short HTML page with that status, so a visitor without JavaScript sees a readable message.
 
 ## Submit A Form Without A Page Refresh Using FormData
 
@@ -114,9 +114,9 @@ Errors always have this shape:
 | 403 | `This website is not allowed to use this form. Add it to the form's allowed domains.` | The page's domain is not on the form's allowed domains list. |
 | 410 | `This form was deleted, so the message was not sent. If it's your form, you can restore it from your WebfreeForm dashboard.` | The form, or its owner's account, was deleted less than 30 days ago. Restoring it brings back the same key. |
 | 410 | `This form was deleted for good, so the message was not sent. Its owner needs to make a new form and use its access key.` | The form was deleted more than 30 days ago. |
-| 413 | `Request body is too large.` | URL-encoded or JSON body over 1 MB, or a multipart body over 10 MB. |
+| 413 | `Request body is too large.` | URL-encoded or JSON body over 1 MB, or a multipart body over 11 MB. |
 | 413 | `The submission is too large.` | All field names and values together come to more than 64,000 bytes. |
-| 429 | `Too many requests. Please wait a while and try again.` | A rate limit was hit. The response has `Retry-After: 60`. |
+| 429 | `Too many requests. Please wait a while and try again.` | A rate limit was hit. `Retry-After` gives the seconds to wait: 60, or 3600 for an IP address that is blocked for an hour. |
 | 429 | `This form has reached its monthly submission limit, so your message was not sent. Please try again next month or contact the site owner another way.` | The account used its monthly submissions. `Retry-After` gives the seconds until the 1st of next month (UTC). |
 | 500 | `Something went wrong on our side. Please try again.` | An unexpected server error. Safe to retry. |
 
@@ -125,10 +125,10 @@ Every message above is written for visitors, so you can show the message as it i
 - **400** usually means a setup problem on your page (wrong key, missing field) or a captcha that needs doing again. Show the message, and log it to the console so you see it while testing.
 - **403** means the form is paused or your domain isn't on the allowed list. Visitors can't fix it, so offer another way to reach you.
 - **413** only happens with very large bodies. Ask the visitor to shorten the message.
-- **429** means slow down. The rate limit clears within a minute; the monthly limit clears on the 1st of next month.
+- **429** means slow down. The rate limit clears within a minute, unless the visitor's IP address was blocked for an hour; the monthly limit clears on the 1st of next month.
 - **500**, or no answer at all, is worth one more try.
 
-Browsers don't let a script on your site read the Retry-After header of our responses, because it isn't exposed to cross-origin requests. Treat a "Too many requests" answer as "try again in a minute".
+Your script can read the wait in seconds with `response.headers.get("Retry-After")`.
 
 If your form uses a captcha, reset the widget after each attempt (for example `turnstile.reset()`), because a token works only once. See [Cloudflare Turnstile](/docs/features/turnstile).
 

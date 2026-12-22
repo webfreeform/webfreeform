@@ -14,7 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/ui/dropdown-menu";
 import { Input } from "../components/ui/input";
 import { Field } from "../components/ui/label";
-import { ApiError, api, errorMessage, type FormSummary } from "../lib/api";
+import { ApiError, api, currentWorkspaceId, errorMessage, type FormSummary } from "../lib/api";
 import { qk, useEmails, useForms, useMe, usePrefetchForm } from "../lib/queries";
 import { canManage } from "../lib/workspace";
 import { DOCS, siteUrl } from "../lib/site";
@@ -30,7 +30,6 @@ const host = (url: string | null) => {
   }
 };
 
-
 type FormsData = Awaited<ReturnType<typeof api.forms.list>>;
 
 /**
@@ -43,8 +42,10 @@ function useFormOrder(forms: FormSummary[]) {
   const [announce, setAnnounce] = useState("");
   const [drag, setDrag] = useState<{ id: string; order: string[]; start: string[] } | null>(null);
   const timer = useRef<number | undefined>(undefined);
+  /** An order the server doesn't have yet. */
+  const unsaved = useRef<{ ids: string[]; workspace: string | null } | null>(null);
   const before = useRef<FormsData | undefined>(undefined);
-  const save = useMutation({
+  const { mutate } = useMutation({
     mutationFn: (ids: string[]) => api.forms.reorder(ids),
     onError: (e) => {
       if (before.current) qc.setQueryData(qk.forms, before.current);
@@ -66,16 +67,21 @@ function useFormOrder(forms: FormSummary[]) {
     },
     [qc],
   );
-  const commit = useCallback(
-    (ids: string[], delay = 0) => {
-      void qc.cancelQueries({ queryKey: qk.forms });
-      apply(ids);
-      window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => save.mutate(ids), delay);
-    },
-    [apply, qc, save],
-  );
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const flush = useCallback(() => {
+    window.clearTimeout(timer.current);
+    // Not after switching workspace: these forms belong to the one before.
+    if (unsaved.current?.workspace === currentWorkspaceId()) mutate(unsaved.current.ids);
+    unsaved.current = null;
+  }, [mutate]);
+  const commit = (ids: string[], delay = 0) => {
+    void qc.cancelQueries({ queryKey: qk.forms });
+    apply(ids);
+    unsaved.current = { ids, workspace: currentWorkspaceId() };
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(flush, delay);
+  };
+  // Leaving the page saves a move that was still waiting.
+  useEffect(() => flush, [flush]);
 
   const ids = drag?.order ?? forms.map((f) => f.id);
   const nameOf = (id: string) => forms.find((f) => f.id === id)?.name ?? "Form";
@@ -143,14 +149,9 @@ export default function FormsPage() {
   const byId = new Map((forms.data?.forms ?? []).map((f) => [f.id, f]));
   const rows = order.ids.map((id) => byId.get(id)).filter((f): f is FormSummary => !!f);
   const [params, setParams] = useSearchParams();
-  const [open, setOpen] = useState(params.get("new") === "1");
-
-  useEffect(() => {
-    if (params.get("new") === "1") {
-      setOpen(true);
-      setParams({}, { replace: true });
-    }
-  }, [params, setParams]);
+  // The "New form" dialog lives in the URL (/forms?new=1), which is also how the sidebar and the C shortcut open it.
+  const open = manage && params.get("new") === "1";
+  const setOpen = (o: boolean) => setParams(o ? { new: "1" } : {}, { replace: true });
 
   const cols = "md:grid md:grid-cols-[minmax(0,1fr)_200px_110px_100px_76px_88px_36px] md:gap-4";
 

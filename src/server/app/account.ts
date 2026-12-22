@@ -143,11 +143,11 @@ const GLOBAL_REASON: Record<string, SuppressionEntry["reason"]> = {
 
 /**
  * Addresses this workspace's mail won't reach, and why. Only addresses the owner already holds: their linked
- * emails (owner-level and per-form unsubscribes, bounces, complaints, and global suppressions of those same
+ * emails (unsubscribes, bounces, complaints, and global suppressions of those same
  * addresses) and submitters of their own forms who blocked the autoresponder. Never the global list itself.
  */
 export async function listSuppressions(env: Env, ownerId: string, now = Date.now()): Promise<SuppressionEntry[]> {
-  const [addresses, perForm, global, autoresponder] = await Promise.all([
+  const [addresses, global, autoresponder] = await Promise.all([
     env.DB.prepare(
       `SELECT email, unsubscribed_at, bounced_at, complained_at FROM recipient_addresses
         WHERE owner_id = ?1 AND (unsubscribed_at IS NOT NULL OR bounced_at IS NOT NULL OR complained_at IS NOT NULL)`,
@@ -155,28 +155,22 @@ export async function listSuppressions(env: Env, ownerId: string, now = Date.now
       .bind(ownerId)
       .all<{ email: string; unsubscribed_at: number | null; bounced_at: number | null; complained_at: number | null }>(),
     env.DB.prepare(
-      `SELECT a.email, fr.form_id, fr.unsubscribed_at FROM form_recipients fr
-         JOIN recipient_addresses a ON a.id = fr.address_id JOIN forms f ON f.id = fr.form_id
-        WHERE f.owner_id = ?1 AND f.deleted_at IS NULL AND fr.unsubscribed_at IS NOT NULL`,
-    )
-      .bind(ownerId)
-      .all<{ email: string; form_id: string; unsubscribed_at: number }>(),
-    env.DB.prepare(
       `SELECT s.email, s.reason, s.created_at FROM suppressions s
         -- Verified addresses only: otherwise adding any address (unverified) would reveal whether it is on the
         -- platform-wide list and why (another tenant's complaint or bounce). Security review.
         WHERE s.email IN (SELECT email FROM recipient_addresses WHERE owner_id = ?1 AND verified_at IS NOT NULL)
+          AND s.detail IS NOT 'autoresponder_block' -- stops autoresponses only, not this owner's own notifications
           AND (s.expires_at IS NULL OR s.expires_at > ?2)`,
     )
       .bind(ownerId, now)
       .all<{ email: string; reason: string; created_at: number }>(),
-    // WP1 records a skipped autoresponse with a reason such as 'suppressed' or 'blocked'; the address comes from
-    // the owner's own submission, so nothing new is revealed.
+    // 'blocked' = pressed "Block these emails" in one of this owner's autoresponses, 'suppressed' = one skipped since.
+    // The address comes from the owner's own submission, so nothing new is revealed.
     env.DB.prepare(
       `SELECT s.email, a.form_id, MAX(a.created_at) AS since FROM autoresponder_sends a
          JOIN submissions s ON s.id = a.submission_id
-        WHERE a.owner_id = ?1 AND a.status = 'skipped' AND (a.reason LIKE 'suppress%' OR a.reason LIKE 'block%')
-          AND s.email IS NOT NULL AND s.owner_id = ?1
+        WHERE a.owner_id = ?1 AND a.reason IN ('suppressed', 'blocked')
+          AND s.email IS NOT NULL AND +s.owner_id = ?1
         GROUP BY lower(s.email), a.form_id ORDER BY since DESC LIMIT 200`,
     )
       .bind(ownerId)
@@ -198,7 +192,6 @@ export async function listSuppressions(env: Env, ownerId: string, now = Date.now
     const key = `${g.email.toLowerCase()}|`;
     if (!out.has(key)) add({ email: g.email, reason: GLOBAL_REASON[g.reason] ?? "suppressed", formId: null, since: g.created_at });
   }
-  for (const f of perForm.results) add({ email: f.email, reason: "unsubscribed", formId: f.form_id, since: f.unsubscribed_at });
   for (const r of autoresponder.results) add({ email: r.email, reason: "autoresponder_blocked", formId: r.form_id, since: r.since });
   return [...out.values()].sort((a, b) => b.since - a.since);
 }

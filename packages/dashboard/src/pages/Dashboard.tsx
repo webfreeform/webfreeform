@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { BookOpen, Code2, FileText, Inbox, LifeBuoy, Mail, MessageSquare, Paintbrush, Plus, Send, ShieldAlert, Wrench } from "lucide-react";
-import type { ReactNode } from "react";
+import { BookOpen, Code2, FileText, LifeBuoy, Mail, MessageSquare, Paintbrush, Plus, Send, Wrench } from "lucide-react";
 import { Link } from "react-router";
 import { FormStatusBadge } from "../components/app/FormStatusBadge";
 import { NewsletterCard } from "../components/newsletter/NewsletterCard";
@@ -47,9 +46,6 @@ export default function Dashboard() {
   const activeForms = allForms.data?.forms.filter((f) => f.status === "active").length;
   const verified = emails.data?.emails.filter((e) => e.status === "verified").length;
 
-  const now = new Date();
-  const resets = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "UTC" });
-  const left = limit ? Math.max(0, limit - used) : null;
   const bar = limit ? (
     <span className="relative block h-1 w-full overflow-hidden rounded-full bg-white/[0.07]" aria-hidden="true">
       <span className={cn("absolute inset-y-0 left-0 w-full origin-left rounded-full", u.bar)} style={{ transform: `scaleX(${Math.max(u.pct, 1) / 100})` }} />

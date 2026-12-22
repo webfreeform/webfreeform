@@ -96,6 +96,26 @@ describe("enqueueIntegrationDeliveries", () => {
     await enqueueIntegrationDeliveries(ctx.env, pending(ctx, { id: "sub_4", webhookRequested: "https://dead.example.com/in" }));
     expect(deliverJobs(ctx.jobs).map((j) => j.integrationId)).toEqual(["int_on"]);
   });
+
+  it("a retried ingest sends what never reached the queue, and nothing that did", async () => {
+    const ctx = setup();
+    await addWebhook(ctx, "int_w", "https://h.example.com/in");
+    const { sendBatch } = ctx.env.JOBS;
+    ctx.env.JOBS.sendBatch = async () => Promise.reject(new Error("Queue sendBatch failed"));
+    await expect(enqueueIntegrationDeliveries(ctx.env, pending(ctx))).rejects.toThrow();
+    ctx.env.JOBS.sendBatch = sendBatch;
+    await enqueueIntegrationDeliveries(ctx.env, pending(ctx));
+    expect(deliverJobs(ctx.jobs)).toHaveLength(1);
+    await enqueueIntegrationDeliveries(ctx.env, pending(ctx)); // its job is still waiting in the queue
+    expect(deliverJobs(ctx.jobs)).toHaveLength(1);
+    ctx.db.prepare(`UPDATE deliveries SET next_retry_at = next_retry_at - 3600000`).run(); // an hour overdue and never tried: lost
+    await enqueueIntegrationDeliveries(ctx.env, pending(ctx));
+    expect(deliverJobs(ctx.jobs).map((j) => j.deliveryId)).toEqual([deliverJobs(ctx.jobs)[0]!.deliveryId, deliverJobs(ctx.jobs)[0]!.deliveryId]);
+    ctx.db.prepare(`UPDATE deliveries SET status = 'sent', attempts = 1, next_retry_at = NULL`).run();
+    await enqueueIntegrationDeliveries(ctx.env, pending(ctx)); // delivered already
+    expect(deliverJobs(ctx.jobs)).toHaveLength(2);
+    expect(ctx.db.prepare(`SELECT COUNT(*) AS n FROM deliveries`).get()).toEqual({ n: 1 });
+  });
 });
 
 async function queued(ctx: Ctx, fields: Record<string, string> = { name: "Ada" }) {

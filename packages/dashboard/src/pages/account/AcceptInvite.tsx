@@ -3,9 +3,8 @@ import { Users } from "lucide-react";
 import { useNavigate, useParams } from "react-router";
 import { SwapLabel } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
-import { api, errorMessage } from "../../lib/api";
+import { api, errorMessage, setWorkspaceId } from "../../lib/api";
 import { useMe } from "../../lib/queries";
-import { setWorkspaceId } from "../../lib/workspace";
 
 /** /invite/:token: a team invite from email. Opening the page does nothing; the button joins. */
 export default function AcceptInvite() {

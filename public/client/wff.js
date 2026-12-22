@@ -15,11 +15,12 @@
  *   from the first page of the visit (kept in sessionStorage), unless the form already has fields with those names.
  *   The referrer is sent as origin + path, and only when it is another site. Turn this off with
  *   data-source="off" on the script tag.
- * - Re-initialises when the page comes back from the back/forward cache. window.WebfreeForm.init() re-scans the page.
+ * - Starts fresh when the page comes back from the back/forward cache, and clears a form's uploads and captcha when
+ *   that form is reset. window.WebfreeForm.init() scans the page again, as does adding the script tag again.
  */
 (function () {
   "use strict";
-  if (window.WebfreeForm && window.WebfreeForm.version) return;
+  if (window.WebfreeForm && window.WebfreeForm.version) return window.WebfreeForm.init && window.WebfreeForm.init();
 
   var MAX_FILES = 5;
   var MAX_TOTAL = 10 * 1024 * 1024;
@@ -121,7 +122,7 @@
     hcaptcha: { src: "https://js.hcaptcha.com/1/api.js?render=explicit&recaptchacompat=off&onload=", global: "hcaptcha" },
   };
   var captchaState = {}; // provider -> { loading, ready, queue }
-  var widgets = []; // { provider, id }
+  var widgets = []; // { provider, id, box }
 
   function loadCaptcha(provider, lang, done) {
     var st = captchaState[provider] || (captchaState[provider] = { loading: false, ready: false, queue: [] });
@@ -163,7 +164,7 @@
         if (box.getAttribute("data-theme")) opts.theme = box.getAttribute("data-theme");
         if (provider === "turnstile" && lang) opts.language = lang;
         try {
-          widgets.push({ provider: provider, id: api.render(box, opts) });
+          widgets.push({ provider: provider, id: api.render(box, opts), box: box });
         } catch (e) {
           console.warn("WebfreeForm: the captcha could not be shown.", e);
         }
@@ -173,8 +174,10 @@
     });
   }
 
-  function resetCaptchas() {
+  /** One form's captchas, or every one on the page. */
+  function resetCaptchas(form) {
     for (var i = 0; i < widgets.length; i++) {
+      if (form && closestForm(widgets[i].box) !== form) continue;
       var api = window[CAPTCHA[widgets[i].provider].global];
       try {
         if (api && api.reset) api.reset(widgets[i].id);
@@ -355,9 +358,11 @@
       });
   }
 
-  function resetUploaders() {
+  /** One form's uploads, or every one on the page. */
+  function resetUploaders(form) {
     for (var i = 0; i < uploaders.length; i++) {
       var st = uploaders[i];
+      if (form && st.form !== form) continue;
       st.items.forEach(function (it) {
         if (it.xhr) it.xhr.abort();
       });
@@ -456,6 +461,14 @@
     },
     true,
   );
+
+  // A page that sends with fetch() calls form.reset() afterwards. The browser clears the fields but knows nothing about
+  // the uploaded files or the used captcha token, and the next message would carry the old files again.
+  document.addEventListener("reset", function (e) {
+    if (e.defaultPrevented) return;
+    resetUploaders(e.target);
+    resetCaptchas(e.target);
+  });
 
   // ------------------------------------------------------------------ init
 

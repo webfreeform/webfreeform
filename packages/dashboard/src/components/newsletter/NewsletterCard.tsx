@@ -1,8 +1,8 @@
+import { useMutation } from "@tanstack/react-query";
 import { Mail, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { completeSignupOptIn, newsletterState, setNewsletterState, subscribe } from "../../lib/newsletter";
 import { Button } from "../ui/button";
-import { cn } from "../../lib/utils";
 
 /**
  * One-time card at the foot of the Dashboard: "Want an email when we launch new free tools?" One click subscribes
@@ -10,35 +10,28 @@ import { cn } from "../../lib/utils";
  * sent unless the user clicks, and MailCheap asks them to confirm by email first.
  */
 export function NewsletterCard({ userId, email }: { userId: string; email: string }) {
-  const [state, setState] = useState<"loading" | "show" | "hidden" | "busy" | "done">("loading");
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState(false);
+  const [open, setOpen] = useState(false);
+  const join = useMutation({
+    mutationFn: () => subscribe(email, "account"),
+    onSuccess: (r) => r.ok && setNewsletterState(userId, "subscribed"),
+  });
+  const done = join.data?.ok;
 
   useEffect(() => {
     let live = true;
     void completeSignupOptIn(userId, email).finally(() => {
-      if (live) setState(newsletterState(userId) ? "hidden" : "show");
+      if (live) setOpen(!newsletterState(userId));
     });
     return () => {
       live = false;
     };
   }, [userId, email]);
 
-  if (state === "loading" || state === "hidden") return null;
+  if (!open) return null;
 
   const dismiss = () => {
     setNewsletterState(userId, "dismissed");
-    setState("hidden");
-  };
-  const yes = async () => {
-    setState("busy");
-    const r = await subscribe(email, "account");
-    setMessage(r.message);
-    setError(!r.ok);
-    if (r.ok) {
-      setNewsletterState(userId, "subscribed");
-      setState("done");
-    } else setState("show");
+    setOpen(false);
   };
 
   return (
@@ -49,25 +42,25 @@ export function NewsletterCard({ userId, email }: { userId: string; email: strin
           Want an email when we launch new free tools?
         </h2>
         <p className="mt-0.5 text-[13px]/5 text-fog">One short email a month, sent to {email}. Unsubscribe with one click.</p>
-        {state === "done" ? (
+        {done ? (
           <p role="status" className="mt-3 text-[13px]/5 text-soft-lime">
-            {message}
+            {join.data?.message}
           </p>
         ) : (
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <Button size="xs" onClick={yes} disabled={state === "busy"}>
-              {state === "busy" ? "Subscribing…" : "Yes, email me"}
+            <Button size="xs" onClick={() => join.mutate()} disabled={join.isPending}>
+              {join.isPending ? "Subscribing…" : "Yes, email me"}
             </Button>
-            <Button size="xs" variant="ghost" onClick={dismiss} disabled={state === "busy"}>
+            <Button size="xs" variant="ghost" onClick={dismiss} disabled={join.isPending}>
               No thanks
             </Button>
-            <p role="status" className={cn("text-[13px]/5", error ? "text-soft-red" : "text-fog")}>
-              {error ? message : ""}
+            <p role="status" className="text-[13px]/5 text-soft-red">
+              {join.data?.message}
             </p>
           </div>
         )}
       </div>
-      {state !== "done" && (
+      {!done && (
         <button
           type="button"
           onClick={dismiss}

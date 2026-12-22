@@ -19,7 +19,7 @@ export const SITE = {
   /** Organisation logo for structured data (512px PNG). */
   logo: "/icon-512.png",
   /** Current release status, shown in the footer and the changelog. */
-  status: "v0.1",
+  status: "v1.3",
   /** Licence of the code, as the site states it. */
   license: "AGPL-3.0",
   licenseUrl: "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -130,6 +130,6 @@ export const htmlSnippet = `<form action="${SITE.endpoint}" method="POST">
   <input type="text" name="name" required>
   <input type="email" name="email" required>
   <textarea name="message" required></textarea>
-  <input type="checkbox" name="botcheck" class="hidden">
+  <input type="checkbox" name="botcheck" style="display:none" tabindex="-1" autocomplete="off">
   <button type="submit">Send</button>
 </form>`;

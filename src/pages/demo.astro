@@ -33,7 +33,7 @@ const thanksUrl = new URL("/thanks?form=Demo", Astro.url).toString();
 const snippet = `<form action="${SITE.endpoint}" method="POST">
   <input type="hidden" name="access_key" value="YOUR_ACCESS_KEY">
   <input type="hidden" name="subject" value="New message from the demo">
-  <input type="checkbox" name="botcheck" class="hidden" tabindex="-1">
+  <input type="checkbox" name="botcheck" style="display:none" tabindex="-1" autocomplete="off">
   <input name="name" required>
   <input type="email" name="email" required>
   <textarea name="message" required></textarea>
@@ -78,7 +78,7 @@ const errors: { msg: string; fix: string }[] = [
   { msg: "Captcha verification failed. Please complete the captcha and try again.", fix: "The captcha token is missing or expired, or the site key and secret key don't match." },
   { msg: "This form has reached its monthly submission limit, so your message was not sent. Please try again next month or contact the site owner another way.", fix: "The account has used its plan's monthly allowance, 500 on Free. Spam doesn't count. The limit resets on the 1st (UTC)." },
   { msg: "The form has no fields to send.", fix: "Only hidden settings were posted. Check that your inputs have name attributes." },
-  { msg: "Too many requests. Please wait a while and try again.", fix: "More than 20 posts a minute from one IP address, which blocks it for an hour. Slow your test script down." },
+  { msg: "Too many requests. Please wait a while and try again.", fix: "More than 20 posts a minute from one IP address. Keep going and it is blocked for an hour, so slow your test script down." },
 ];
 
 const faq = [

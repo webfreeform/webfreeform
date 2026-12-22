@@ -5,6 +5,10 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+/** The key press belongs to a field, a list or a menu, so single-key page shortcuts must leave it alone. */
+export const isTyping = (t: EventTarget | null) =>
+  t instanceof HTMLElement && (t.isContentEditable || !!t.closest("input,textarea,select,[role=combobox],[role=listbox],[role=menu],[role=option]"));
+
 export const fmtNumber = (n: number) => new Intl.NumberFormat().format(n);
 
 /** Time zone for dates in the SPA: the user's Profile choice, else the browser's (set in App.tsx, WP6). */

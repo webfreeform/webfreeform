@@ -80,28 +80,32 @@ export default function SettingsTab() {
 
 function GeneralSection({ form }: { form: FormDetail }) {
   const qc = useQueryClient();
-  const initial = () => ({ name: form.name, website: form.website ?? "", redirect: form.settings.redirectUrl ?? "", paused: form.status === "paused" });
-  const [d, set] = useDraft(initial, [form]);
+  const i = { name: form.name, website: form.website ?? "", redirect: form.settings.redirectUrl ?? "", paused: form.status === "paused" };
+  const [d, set, sent] = useDraft(i);
   const save = useMutation({
     mutationFn: async () => {
       const res = await api.forms.updateSettings(form.id, { name: d.name, website: d.website.trim() || null, redirectUrl: d.redirect.trim() || null });
-      if (d.paused !== (form.status === "paused")) await api.forms.setPaused(form.id, d.paused);
-      return res;
+      if (d.paused === i.paused) return res.form;
+      await api.forms.setPaused(form.id, d.paused);
+      return { ...res.form, status: d.paused ? ("paused" as const) : ("active" as const) };
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: qk.form(form.id) });
-      qc.invalidateQueries({ queryKey: qk.forms });
-      qc.invalidateQueries({ queryKey: qk.dashboard });
+    onSuccess: (saved) => {
+      qc.setQueryData(qk.form(form.id), { ok: true, form: saved });
       toast.success("General settings saved");
     },
     onError: (e) => toast.error(errorMessage(e)),
+    // Two calls: if only the second failed, the first is saved all the same, so always ask what is stored.
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: qk.form(form.id) });
+      qc.invalidateQueries({ queryKey: qk.forms });
+      qc.invalidateQueries({ queryKey: qk.dashboard });
+    },
   });
-  const i = initial();
   const forms = useForms();
   const clash = formNameClash(forms.data?.forms, d.name, form.id);
   const dirty = d.name !== i.name || d.website !== i.website || d.redirect !== i.redirect || d.paused !== i.paused;
   return (
-    <FormSection id="general" title="General" description="Name, website and what happens after someone submits." onSubmit={() => !clash && save.mutate()} footer={<SaveButton pending={save.isPending} dirty={dirty && !clash} />}>
+    <FormSection id="general" title="General" description="Name, website and what happens after someone submits." onSubmit={() => !clash && save.mutate(undefined, sent())} footer={<SaveButton pending={save.isPending} dirty={dirty && !clash} />}>
       <Field id="s-name" label="Form name" error={clash ?? fieldError(save, "name")}>
         <Input id="s-name" value={d.name} onChange={(e) => set("name", e.target.value)} maxLength={120} required autoComplete="off" enterKeyHint="done" />
       </Field>
@@ -152,7 +156,7 @@ function SpamSection({ form }: { form: FormDetail }) {
   const me = useMe();
   const save = useSave(form, "Spam protection");
   const strictAllowed = me.data?.features.spam.strict ?? true;
-  const initial = () => ({
+  const [d, set, sent] = useDraft({
     level: form.settings.spamLevel,
     honeypot: form.settings.honeypot,
     spamFilter: form.settings.spamFilter,
@@ -161,7 +165,6 @@ function SpamSection({ form }: { form: FormDetail }) {
     clear: false,
     minScore: form.settings.recaptchaMinScore,
   });
-  const [d, set] = useDraft(initial, [form]);
   const guarded = d.provider !== "none" || form.settings.allowedDomains.length > 0;
   const saved = form.settings.captchaSecretSet && !d.clear && d.provider === form.settings.captchaProvider;
   const dirty =
@@ -184,7 +187,7 @@ function SpamSection({ form }: { form: FormDetail }) {
         if (d.clear) patch.clearCaptchaSecret = true;
         if (d.provider === "recaptcha") patch.recaptchaMinScore = d.minScore;
         if (d.level !== form.settings.spamLevel) patch.spamLevel = d.level;
-        save.mutate(patch);
+        save.mutate(patch, sent());
       }}
       footer={
         <>
@@ -299,7 +302,7 @@ function SpamSection({ form }: { form: FormDetail }) {
 
 function DomainsSection({ form }: { form: FormDetail }) {
   const save = useSave(form, "Allowed domains");
-  const [d, set] = useDraft(() => ({ text: form.settings.allowedDomains.join(", "), serverSide: form.settings.allowServerSide }), [form]);
+  const [d, set, sent] = useDraft({ text: form.settings.allowedDomains.join(", "), serverSide: form.settings.allowServerSide });
   const domains = useMemo(() => d.text.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean), [d.text]);
   const dirty = domains.join(",") !== form.settings.allowedDomains.join(",") || d.serverSide !== form.settings.allowServerSide;
   return (
@@ -307,7 +310,7 @@ function DomainsSection({ form }: { form: FormDetail }) {
       id="domains"
       title="Allowed domains"
       description="Only accept submissions sent from these sites. Leave empty to accept any site."
-      onSubmit={() => save.mutate({ allowedDomains: domains, allowServerSide: d.serverSide })}
+      onSubmit={() => save.mutate({ allowedDomains: domains, allowServerSide: d.serverSide }, sent())}
       footer={<SaveButton pending={save.isPending} dirty={dirty} />}
     >
       <Field id="s-domains" label="Domains" hint="Comma-separated, e.g. example.com, shop.example.org. www. is included; use *.example.com for every subdomain. localhost always works." error={fieldError(save, "allowedDomains")}>
@@ -335,8 +338,8 @@ function DomainsSection({ form }: { form: FormDetail }) {
 function RetentionSection({ form }: { form: FormDetail }) {
   const me = useMe();
   const save = useSave(form, "Data retention");
-  const saved = () => (form.settings.keepForever ? FOREVER : form.settings.retentionDays ? String(form.settings.retentionDays) : "");
-  const [d, set] = useDraft(() => ({ days: saved() }), [form]);
+  const saved = form.settings.keepForever ? FOREVER : form.settings.retentionDays ? String(form.settings.retentionDays) : "";
+  const [d, set, sent] = useDraft({ days: saved });
   const planDefault = me.data?.plan.defaultRetentionDays;
   const foreverAllowed = me.data?.features.retention.forever ?? false;
   return (
@@ -349,9 +352,10 @@ function RetentionSection({ form }: { form: FormDetail }) {
           d.days === FOREVER
             ? { keepForever: true }
             : { keepForever: false, retentionDays: d.days ? Number(d.days) : null },
+          sent(),
         )
       }
-      footer={<SaveButton pending={save.isPending} dirty={d.days !== saved()} />}
+      footer={<SaveButton pending={save.isPending} dirty={d.days !== saved} />}
     >
       <div className={HALF}>
         <div>

@@ -1,5 +1,7 @@
 import { renderDigest, type DigestItem } from "../email/templates/digest";
 import type { Env, Job, JobOutcome } from "../env";
+import { FORM_SENDS_SQL } from "../forms";
+import { idAt } from "../ids";
 import { sendEmail } from "../mailer";
 import { emailLinkOrigin, listUnsubscribeHeaders, unsubscribeUrl } from "../unsubscribe";
 import { dashboardOrigin, formDashboardUrl, submissionDashboardUrl } from "./links";
@@ -59,8 +61,8 @@ export async function scheduleDigests(env: Env, now = Date.now()): Promise<{ sch
        FROM form_recipients fr
        JOIN forms f ON f.id = fr.form_id
        JOIN users u ON u.id = f.owner_id
-      WHERE fr.frequency = 'daily' AND fr.unsubscribed_at IS NULL
-        AND f.deleted_at IS NULL AND f.status <> 'blocked' AND u.deleted_at IS NULL AND COALESCE(u.status, 'active') <> 'blocked'
+      WHERE fr.frequency = 'daily'
+        AND ${FORM_SENDS_SQL}
         AND f.digest_hour <= ?1
         AND NOT EXISTS (SELECT 1 FROM digest_runs r WHERE r.form_id = fr.form_id AND r.address_id = fr.address_id AND r.day = ?2)
       LIMIT ?3`,
@@ -137,7 +139,7 @@ export async function handleDigestJob(env: Env, job: DigestJob, now = Date.now()
   try {
     const form = await env.DB.prepare(
       `SELECT f.name, f.owner_id FROM forms f JOIN users u ON u.id = f.owner_id
-        WHERE f.id = ?1 AND f.deleted_at IS NULL AND u.deleted_at IS NULL AND f.status <> 'blocked'`,
+        WHERE f.id = ?1 AND ${FORM_SENDS_SQL}`,
     )
       .bind(job.formId)
       .first<{ name: string; owner_id: string }>();
@@ -150,11 +152,11 @@ export async function handleDigestJob(env: Env, job: DigestJob, now = Date.now()
 
     const { results } = await env.DB.prepare(
       `SELECT s.id, s.created_at, s.fields FROM submissions s
-        WHERE s.form_id = ?1 AND s.is_spam = 0 AND s.created_at >= ?2 AND s.created_at < ?3
+        WHERE s.form_id = ?1 AND s.is_spam = 0 AND s.id >= ?2 AND s.id < ?3
           AND NOT EXISTS (SELECT 1 FROM notification_sends ns WHERE ns.submission_id = s.id AND ns.address_id = ?4)
-        ORDER BY s.created_at, s.id LIMIT ?5`,
+        ORDER BY s.id LIMIT ?5`, // ids are time-ordered, so the window is one index range
     )
-      .bind(job.formId, claim.window_start, claim.window_end, job.addressId, DIGEST_SCAN_MAX)
+      .bind(job.formId, idAt("sub", claim.window_start), idAt("sub", claim.window_end), job.addressId, DIGEST_SCAN_MAX)
       .all<{ id: string; created_at: number; fields: string }>();
     const matched: { id: string; created_at: number; fields: Record<string, string> }[] = [];
     for (const s of results) {

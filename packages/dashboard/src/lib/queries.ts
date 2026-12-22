@@ -14,6 +14,8 @@ export const qk = {
   submission: (formId: string, id: string) => ["submission", formId, id] as const,
   insights: (formId: string) => ["insights", formId] as const,
   emails: ["emails"] as const,
+  // Under "emails", so every change to the linked emails refreshes it too.
+  emailForms: (id: string) => ["emails", id, "forms"] as const,
   // Feature-parity phase (docs/plan/11-feature-parity.md)
   integrations: (formId: string) => ["integrations", formId] as const,
   deliveries: (formId: string, integrationId?: string) => ["deliveries", formId, integrationId ?? "all"] as const,

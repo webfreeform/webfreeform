@@ -168,7 +168,7 @@ export default nextConfig;
 
 Many Next.js tutorials send email from a server action or a route handler with an SMTP library. With WebfreeForm that step is already done for you, and posting from your server has real downsides:
 
-- All your visitors would share your server's IP address. The per-IP limit is 20 submissions a minute, and tripping it blocks that IP for an hour, so one busy afternoon could block your whole contact form.
+- All your visitors would share your server's IP address. The per-IP limit is 20 submissions a minute, and going over it repeatedly blocks that IP for an hour, so one busy afternoon could block your whole contact form.
 - A server request carries no browser `Origin` header. A form with allowed domains rejects it with `403 This form only accepts submissions from its allowed websites.` unless you switch on **Allow server-side posts**.
 - It doesn't work with `output: "export"` at all.
 
@@ -242,7 +242,7 @@ After the first deploy, add the live domain to allowed domains and send a test m
 - **`Missing access_key` on the live site but not locally.** The variable is set in `.env.local` but not on the host, or it lacks the `NEXT_PUBLIC_` prefix. Set it and rebuild.
 - **`res.json()` fails with an HTML response.** The `Accept: application/json` header is missing, so `fetch` followed the redirect to a thank-you page.
 - **`403` after launch.** The live domain or the preview hostname isn't in allowed domains.
-- **`429 Too many requests`.** One IP sent over 20 submissions in a minute and is blocked for an hour, or the form got over 60 in a minute. The Free plan's 500 submissions a month gives a `429` with its own message. Heavy testing from one network is the usual cause.
+- **`429 Too many requests`.** One IP sent over 20 submissions in a minute (and is blocked for an hour if it keeps going), or the form got over 120 in a minute. The Free plan's 500 submissions a month gives a `429` with its own message. Heavy testing from one network is the usual cause.
 - **Duplicate emails.** The button wasn't disabled while sending, or the handler ran twice. The `if (sending) return` line guards against both.
 - **Hydration warnings.** Usually a browser extension that fills form fields before React loads. They don't affect sending.
 

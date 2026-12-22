@@ -47,15 +47,19 @@ export function expiresAtForForm(formId: string, createdAt: string, isSpam: stri
   return `(SELECT ${expiresAtSql(createdAt, isSpam)} FROM forms f ${RETENTION_JOINS} WHERE f.id = ${formId})`;
 }
 
+/** SQL: the rows one purge batch deletes. ?1 = JSON array of seq, ?2 = now. */
+const DUE_SQL = `seq IN (SELECT value FROM json_each(?1)) AND expires_at <= ?2`;
+
 /**
- * Recount Inbox/Spam badges for a set of forms (JSON array bound to ?1). Same approach as recountForm in
- * app/submissions.ts: COUNT(*) over idx_submissions_form_inbox, so a counter can never drift from the rows.
+ * Take a purge batch off the Inbox/Spam badges of its forms (?3, a JSON array). Runs just before the delete in the
+ * same transaction with the same condition, so it counts exactly the rows that go, without recounting a big form on
+ * every cron run.
  */
-export function recountFormsSql() {
-  return `UPDATE forms SET submission_count = (SELECT COUNT(*) FROM submissions s WHERE s.form_id = forms.id AND s.is_spam = 0),
-                           spam_count       = (SELECT COUNT(*) FROM submissions s WHERE s.form_id = forms.id AND s.is_spam = 1)
-           WHERE id IN (SELECT value FROM json_each(?1))`;
-}
+const uncountSql = (() => {
+  const gone = (spam: 0 | 1) => `(SELECT COUNT(*) FROM submissions WHERE ${DUE_SQL} AND +form_id = forms.id AND +is_spam = ${spam})`;
+  return `UPDATE forms SET submission_count = MAX(0, submission_count - ${gone(0)}), spam_count = MAX(0, spam_count - ${gone(1)})
+           WHERE id IN (SELECT value FROM json_each(?3))`;
+})();
 
 /**
  * Rows that point at submissions by soft reference (delivery log, send claims, autoresponder log, uploads) go with the
@@ -115,13 +119,13 @@ export async function purgeExpiredBatch(env: Env, now = Date.now(), limit = PURG
     const forms = JSON.stringify([...new Set(expired.map((r) => r.form_id))]);
     stmts.push(
       ...submissionLogDeletes(env, ids),
-      env.DB.prepare(`DELETE FROM submissions WHERE seq IN (SELECT value FROM json_each(?1)) AND expires_at <= ?2`).bind(seqs, now),
-      env.DB.prepare(recountFormsSql()).bind(forms),
+      env.DB.prepare(uncountSql).bind(seqs, now, forms),
+      env.DB.prepare(`DELETE FROM submissions WHERE ${DUE_SQL}`).bind(seqs, now),
     );
   }
   if (stmts.length) {
     const out = await env.DB.batch(stmts);
-    if (expired.length) deleted = out[out.length - 2]?.meta?.changes ?? expired.length;
+    if (expired.length) deleted = out[out.length - 1]?.meta?.changes ?? expired.length;
   }
   return { scanned: results.length, deleted, corrected: kept.length };
 }

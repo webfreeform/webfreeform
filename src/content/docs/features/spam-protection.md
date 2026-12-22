@@ -203,11 +203,11 @@ Rate limits are always on and you can't change them on the hosted service:
 
 | Limit | Value | When it trips |
 |---|---|---|
-| Per IP address | 20 submissions a minute | That IP is blocked for one hour. |
-| Per access key | 60 submissions a minute | Requests over the limit are rejected; there is no block. |
+| Per IP address | 20 submissions a minute | Requests over the limit are rejected. If it happens again within 10 minutes, that IP is blocked for one hour. |
+| Per access key | 120 submissions a minute | Requests over the limit are rejected; there is no block. |
 | Per IP address, per form | 50 clean submissions in 24 hours | Later ones from that address go to the Spam folder. They are kept for you to see, never emailed, and don't count towards your monthly limit. |
 
-Both answer `429 Too many requests. Please wait a while and try again.` with a `Retry-After: 60` header. The counts are kept per Cloudflare location, so they are approximate. IP addresses are counted by a keyed hash, never stored raw. An IPv6 address is counted by its /64 network, so one device can't dodge the limit by rotating addresses.
+The first two answer `429 Too many requests. Please wait a while and try again.` with a `Retry-After` header: 60 seconds, or 3600 for a blocked IP. The counts are kept per Cloudflare location, so they are approximate. IP addresses are counted by a keyed hash, never stored raw. An IPv6 address is counted by its /64 network, so one device can't dodge the limit by rotating addresses.
 
 The daily cap stops anyone who copies your public access key from using up your monthly limit with one script. Spam has its own ceiling as well: once an account has stored 1,000 spam submissions in a month, further spam that month is dropped without being stored.
 

@@ -86,7 +86,7 @@ describe("notification email", () => {
   });
 
   it("every notification carries per-recipient List-Unsubscribe headers; after one-click POST no more mail", async () => {
-    const { db, env, form, user, sent, app, accessKey, store } = setup();
+    const { db, env, form, user, sent, app } = setup();
     db.prepare(`INSERT INTO submissions (id, form_id, owner_id, created_at, fields) VALUES ('sub_1', ?, ?, 1, '{"message":"hi"}')`).run(form, user);
     const notify: Job = { t: "notify", submissionId: "sub_1", formId: form, addressId: "adr_1", origin: "http://192.168.1.2:4322" };
     await handleQueue(batchOf([notify]).batch, env);
@@ -106,11 +106,9 @@ describe("notification email", () => {
     expect(await deliverableRecipients(env, form)).toHaveLength(1);
 
     // One-click POST, as a mail provider sends it: no cookies, no Origin.
-    store.set(`key:${accessKey}`, "{}");
     const res = await app.request(path, { method: "POST", body: "List-Unsubscribe=One-Click", headers: { "content-type": "application/x-www-form-urlencoded" } }, env);
     expect(res.status).toBe(200);
     expect(await res.text()).toContain("You are unsubscribed");
-    expect(store.has(`key:${accessKey}`)).toBe(false); // /submit's KV snapshot refreshed
     expect(await deliverableRecipients(env, form)).toHaveLength(0);
 
     // The owner sees it in the dashboard.

@@ -1,6 +1,6 @@
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { RotateCcw, TriangleAlert } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { toast } from "sonner";
 import { api, errorMessage, type DeletedFormSummary } from "../../lib/api";
 import { qk, useDeletedForms } from "../../lib/queries";
@@ -44,11 +44,11 @@ export const hostOf = (url: string | null) => {
  * Restore a deleted form, refresh the lists and say what happened. A plain function (not a mutation hook) so the
  * "Undo" on the delete toast still works after the page that deleted the form has gone.
  */
-export async function restoreDeletedForm(qc: QueryClient, f: { id: string; name: string }): Promise<boolean> {
+export async function restoreDeletedForm(qc: QueryClient, f: { id: string; name: string }): Promise<void> {
   try {
     const { form } = await api.forms.restore(f.id);
-    void qc.invalidateQueries({ queryKey: qk.forms }); // also refreshes the Recently deleted list
     void qc.invalidateQueries({ queryKey: qk.dashboard });
+    const listed = qc.invalidateQueries({ queryKey: qk.forms }); // also refreshes the Recently deleted list
     toast.success(form.renamed ? `Restored as "${form.name}"` : `"${form.name}" is back`, {
       description: form.renamed
         ? `A newer form is already called "${f.name}". The access key works again within a minute.`
@@ -57,24 +57,21 @@ export async function restoreDeletedForm(qc: QueryClient, f: { id: string; name:
     if (form.deliverableRecipients === 0) {
       toast.warning("Nobody gets this form's emails", { description: "Add a recipient in its Settings. Until then its submissions are only stored." });
     }
-    return true;
+    await listed; // the caller stays busy until the form has left the deleted list, so it can't be restored twice
   } catch (e) {
     toast.error(errorMessage(e));
-    return false;
   }
 }
 
+/** The notice and the list below can show the same form, so they share one "restoring" state. */
 function useRestore() {
   const qc = useQueryClient();
-  const [pending, setPending] = useState<string | null>(null);
-  const restore = async (f: DeletedFormSummary) => {
-    setPending(f.id);
-    try {
-      await restoreDeletedForm(qc, f);
-    } finally {
-      setPending(null);
-    }
-  };
+  const mutationKey = ["restore-form"];
+  const { mutate: restore } = useMutation({ mutationKey, mutationFn: (f: DeletedFormSummary) => restoreDeletedForm(qc, f) });
+  const [pending = null] = useMutationState({
+    filters: { mutationKey, status: "pending" },
+    select: (m) => (m.state.variables as DeletedFormSummary).id,
+  });
   return { restore, pending };
 }
 

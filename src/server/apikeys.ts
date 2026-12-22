@@ -346,4 +346,3 @@ export async function touchApiKey(env: Env, keyId: string, ipHash: string | null
 }
 
 export const hasScope = (key: ApiKeyAuth, scope: ApiScope) => key.scopes.includes(scope);
-export const allowsForm = (key: ApiKeyAuth, formId: string) => key.formIds === null || key.formIds.includes(formId);

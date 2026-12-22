@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { API_SCOPES, EMAIL_TEMPLATES, INTEGRATION_TYPES, SPAM_LEVELS, TEAM_ROLES } from "./features";
+import { API_SCOPES, EMAIL_TEMPLATES, SPAM_LEVELS, TEAM_ROLES } from "./features";
 import { CONDITION_LIMITS, CONDITION_OPS, CUSTOM_TEMPLATE_MAX_BYTES, RECIPIENT_FREQUENCIES, RETENTION_OPTIONS } from "./types";
 
 /**
@@ -231,8 +231,6 @@ export const integrationPatchSchema = z
     format: sheetsFormatSchema,
   })
   .partial();
-
-export const integrationTypeSchema = z.enum(INTEGRATION_TYPES as [string, ...string[]]);
 
 export const telegramVerifySchema = z.object({
   chat: z.string().regex(TELEGRAM_CHAT_RE, "Enter a chat id or an @channel name."),

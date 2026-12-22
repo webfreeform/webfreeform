@@ -149,14 +149,14 @@ const chip = "inline-flex h-7 items-center rounded-[6px] bg-white/[0.06] px-2.5 
     </BentoCard>
 
     <BentoCard icon="clock" title="Auto-Delete After 30 Days" tag="No setup" class="lg:col-span-2">
-      On the Free plan, submissions are deleted 30 days after they arrive, and spam after 7. Paid plans will keep them for 1 year.
+      On the Free plan, submissions are deleted 30 days after they arrive, and spam after 7. Pro and Agency keep them for 1 year.
       <div slot="vignette">
         <div class:list={[row, "h-9"]}><span class="truncate text-[13px] text-mist">Ada Lovelace</span><span class="shrink-0 t-meta text-fog tabular-nums">Deletes 12 Jan 2027</span></div>
       </div>
     </BentoCard>
 
     <BentoCard icon="gauge" title="Rate Limits" tag="No setup" class="lg:col-span-2">
-      Each IP address can send 20 posts a minute and each access key 60. Past that, we answer 429.
+      Each IP address can send 20 posts a minute and each access key 120. Past that, we answer 429.
       <div slot="vignette">
         <div class:list={[row, "h-9 font-mono text-[12.5px]"]}><span class="text-soft-amber">429</span><span class="truncate text-fog">Retry-After: 60</span></div>
       </div>

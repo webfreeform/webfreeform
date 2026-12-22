@@ -25,8 +25,8 @@ const accessKey = dev ? DEMO_ACCESS_KEY : contactAccessKey({ contactKey: env.CON
 
 const topics = [
   { value: "general", label: "General question" },
-  { value: "pro", label: "Pro plan, when it opens" },
-  { value: "agency", label: "Agency plan, when it opens" },
+  { value: "pro", label: "Pro plan" },
+  { value: "agency", label: "Agency plan" },
   { value: "self-host", label: "Self-hosting help" },
   { value: "privacy", label: "Privacy or data request" },
   { value: "correction", label: "Correction to a comparison page" },
@@ -39,8 +39,8 @@ const thanksUrl = new URL("/thanks?form=WebfreeForm contact", Astro.url).toStrin
 
 const topicHelp: { label: string; body: string }[] = [
   { label: "General question", body: "How a feature works, whether WebfreeForm fits your site, or anything the docs don't answer." },
-  { label: "Pro plan, when it opens", body: "Pro ($15 a month or $149 a year) opens soon. Tell us roughly how many submissions a month you expect, and we'll email you once when it opens." },
-  { label: "Agency plan, when it opens", body: "Agency ($39 a month or $399 a year) opens soon too. Say how many client sites you look after and how you'd like to manage their forms." },
+  { label: "Pro plan", body: "Questions about Pro ($15 a month or $149 a year) before you buy, or about a payment. Tell us roughly how many submissions a month you expect." },
+  { label: "Agency plan", body: "Questions about Agency ($39 a month or $399 a year). Say how many client sites you look after and how you'd like to manage their forms." },
   { label: "Self-hosting help", body: "Problems deploying or running your own copy on Cloudflare." },
   { label: "Privacy or data request", body: "Ask what we hold about you, or ask us to correct or delete it." },
   { label: "Correction to a comparison page", body: "Something on a comparison or alternatives page is out of date or wrong. A link to the source helps us fix it quickly." },

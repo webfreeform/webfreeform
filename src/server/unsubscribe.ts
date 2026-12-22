@@ -98,21 +98,14 @@ export function listUnsubscribeHeaders(url: string): Record<string, string> {
   return { "List-Unsubscribe": `<${url}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" };
 }
 
-/** Mark the linked email unsubscribed (idempotent) and drop the KV snapshots of the forms that use it. */
+/** Mark the linked email unsubscribed (idempotent). Every send checks this first, so it applies at once. */
 export async function unsubscribeAddress(env: Env, addressId: string, now = Date.now()) {
   const row = await env.DB.prepare(
     `UPDATE recipient_addresses SET unsubscribed_at = COALESCE(unsubscribed_at, ?2) WHERE id = ?1 RETURNING email`,
   )
     .bind(addressId, now)
     .first<{ email: string }>();
-  if (!row) return null;
-  const { results } = await env.DB.prepare(
-    `SELECT f.access_key FROM form_recipients fr JOIN forms f ON f.id = fr.form_id WHERE fr.address_id = ?1`,
-  )
-    .bind(addressId)
-    .all<{ access_key: string }>();
-  await Promise.all(results.map((f) => env.CACHE.delete(`key:${f.access_key}`)));
-  return { email: row.email };
+  return row ? { email: row.email } : null;
 }
 
 /** "dev@example.com" -> "d**@example.com": enough to recognise, not enough to harvest from a forwarded link. */

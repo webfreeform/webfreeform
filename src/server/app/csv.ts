@@ -2,6 +2,7 @@ import type { Env } from "../env";
 import { AppError } from "./errors";
 import { featureLimits } from "./features";
 import { assertFormOwner } from "./forms";
+import { PICKED_SQL } from "./inbox";
 
 const MAX_ROWS = 10_000;
 const CHUNK = 500;
@@ -70,23 +71,16 @@ async function loadExportRows(env: Env, ownerId: string, formId: string, spam: b
   };
   const cols = `SELECT id, created_at, email, subject, spam_reason, fields, is_starred, archived_at, lead_status, source_meta FROM submissions`;
   if (only) {
-    // Selected rows: fetch them by id (D1 allows 100 bound parameters, so in chunks), newest first.
+    // Selected rows, newest first.
     const ids = [...only].filter((id) => /^sub_[0-9A-Z]{26}$/.test(id)).slice(0, 1000);
-    const found: Raw[] = [];
-    for (let i = 0; i < ids.length; i += 90) {
-      const part = ids.slice(i, i + 90);
-      const { results } = await env.DB.prepare(
-        `${cols} WHERE form_id = ?1 AND owner_id = ?2 AND is_spam = ?3 AND id IN (${part.map((_, j) => `?${j + 4}`).join(",")})`,
-      )
-        .bind(formId, ownerId, spam ? 1 : 0, ...part)
-        .all<Raw>();
-      found.push(...results);
-    }
-    found.sort((a, b) => (a.id < b.id ? 1 : -1)).forEach(push);
+    const { results } = await env.DB.prepare(`${cols} WHERE ${PICKED_SQL} AND is_spam = ?4 ORDER BY id DESC`)
+      .bind(formId, ownerId, JSON.stringify(ids), spam ? 1 : 0)
+      .all<Raw>();
+    results.forEach(push);
   } else {
     let cursor = "sub_~";
     while (rows.length < MAX_ROWS) {
-      const { results } = await env.DB.prepare(`${cols} WHERE form_id = ?1 AND owner_id = ?2 AND is_spam = ?3 AND id < ?4 ORDER BY id DESC LIMIT ?5`)
+      const { results } = await env.DB.prepare(`${cols} WHERE form_id = ?1 AND +owner_id = ?2 AND is_spam = ?3 AND id < ?4 ORDER BY id DESC LIMIT ?5`)
         .bind(formId, ownerId, spam ? 1 : 0, cursor, Math.min(CHUNK, MAX_ROWS - rows.length))
         .all<Raw>();
       results.forEach(push);

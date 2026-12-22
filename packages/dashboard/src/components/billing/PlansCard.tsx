@@ -33,11 +33,9 @@ export function PlansCard({ me }: { me: MeData }) {
   const billing = useQuery({ queryKey: qk.billing, queryFn: api.billing.get, enabled: isOwner });
   const sub = billing.data?.subscription ?? null;
   const paying = !!sub && (sub.status === "active" || sub.status === "past_due");
-  const [interval, setInterval] = useState<Interval>("month");
+  const [picked, setInterval] = useState<Interval | null>(null);
+  const interval = picked ?? (paying ? sub.interval : "month");
   const [confirm, setConfirm] = useState<{ plan: Plan; interval: Interval } | null>(null);
-  useEffect(() => {
-    if (paying) setInterval(sub.interval);
-  }, [paying, sub?.interval]);
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: qk.billing });

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { ComingSoon, SectionCard } from "../../components/app/Status";
 import { ErrorCard, LoadingCard } from "../../components/app/States";
@@ -16,8 +16,8 @@ import { fmtDate } from "../../lib/utils";
 export default function Profile() {
   const me = useMe();
   const qc = useQueryClient();
-  const [name, setName] = useState("");
-  useEffect(() => setName(me.data?.user.name ?? ""), [me.data?.user.name]);
+  const [typed, setName] = useState<string | null>(null);
+  const name = typed ?? me.data?.user.name ?? "";
   const save = useMutation({
     mutationFn: () => api.account.update(name.trim() || null),
     onSuccess: () => {
@@ -97,8 +97,8 @@ function TimeZone() {
   const qc = useQueryClient();
   const prefs = useQuery({ queryKey: qk.preferences, queryFn: api.preferences.get, staleTime: 60_000 });
   const saved = prefs.data?.preferences.timezone ?? null;
-  const [value, setValue] = useState(BROWSER);
-  useEffect(() => setValue(saved ?? BROWSER), [saved]);
+  const [picked, setValue] = useState<string | null>(null);
+  const value = picked ?? saved ?? BROWSER;
   const save = useMutation({
     mutationFn: () => api.preferences.update({ timezone: value === BROWSER ? null : value }),
     onSuccess: (data) => {

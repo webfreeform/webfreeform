@@ -305,7 +305,8 @@ export async function aiSpamCheck(
     const quotaKey = `aiq:${s.ownerId}:${utcDay(now)}`;
     const used = Number(await env.CACHE.get(quotaKey)) || 0;
     if (used >= perDay) return null;
-    await env.CACHE.put(quotaKey, String(used + 1), { expirationTtl: 2 * 86_400 });
+    // KV takes one write a second per key. A burst can lose a count, never the check itself.
+    await env.CACHE.put(quotaKey, String(used + 1), { expirationTtl: 2 * 86_400 }).catch(() => undefined);
 
     const verdict = env.OPENROUTER_API_KEY
       ? await jevVerdict(env, text, opts.timeoutMs ?? AI_TIMEOUT_MS, opts.fetcher)

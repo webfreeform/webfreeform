@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Env } from "../../src/server/env";
+import { loadForm } from "../../src/server/forms";
+import { routingRecipients } from "../../src/server/notifications/rules";
 import { bulkSetEmailForms, emailFormUsage } from "../../src/server/recipients";
 import { createD1, createKv, seedOwner } from "./helpers/d1";
 
@@ -95,12 +97,12 @@ describe("bulk linked email ↔ forms", () => {
     await expect(emailFormUsage(t.env, t.owner, "adr_b")).rejects.toMatchObject({ status: 404 });
   });
 
-  it("refreshes the cached form config of every changed form", async () => {
+  it("applies to the next submission, even while /submit still has the form cached", async () => {
     const t = setup();
-    const keys = (t.db.prepare(`SELECT access_key FROM forms WHERE owner_id = 'usr_a'`).all() as { access_key: string }[]).map((r) => `key:${r.access_key}`);
-    for (const k of keys) await t.env.CACHE.put(k, "{}");
-    await bulkSetEmailForms(t.env, t.owner, "adr_new", { add: ["frm_1", "frm_2", "frm_3"] });
-    for (const k of keys) expect(await t.env.CACHE.get(k)).toBeNull();
+    const { access_key } = t.db.prepare(`SELECT access_key FROM forms WHERE id = 'frm_1'`).get() as { access_key: string };
+    await loadForm(t.env, access_key); // fills the snapshot
+    await bulkSetEmailForms(t.env, t.owner, "adr_new", { add: ["frm_1"] });
+    expect((await routingRecipients(t.env, "frm_1")).map((r) => r.email).sort()).toEqual(["team@example.test", "usr_a@example.test"]);
   });
 
   it("rejects a form in both lists", async () => {

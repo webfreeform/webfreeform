@@ -40,7 +40,7 @@ export function SpamRulesSection({ form, icon }: { form: FormDetail; icon: React
     minutes: String(r.duplicate.minutes),
     ai: r.aiCheck,
   });
-  const [d, set] = useDraft(initial, [form]);
+  const [d, set, sent] = useDraft(initial());
 
   const patch = (): NonNullable<SettingsPatch["spamRules"]> => {
     const p: NonNullable<SettingsPatch["spamRules"]> = {};
@@ -77,7 +77,7 @@ export function SpamRulesSection({ form, icon }: { form: FormDetail; icon: React
       title="Spam rules"
       badge={!allowed ? <ProTag /> : undefined}
       description="Your own rules on top of the spam filter. Anything that matches goes to the Spam tab and is never emailed."
-      onSubmit={() => save.mutate({ spamRules: patch() })}
+      onSubmit={() => save.mutate({ spamRules: patch() }, sent())}
       footer={<SaveButton pending={save.isPending} dirty={dirty} />}
     >
       {fieldError(save, "spamRules") && (

@@ -4,7 +4,8 @@ import { bad, notFound } from "./errors";
 import { listSubmissionAttachments } from "../uploads";
 import { assertFormOwner } from "./forms";
 import type { InboxShow, LeadStatus, SubmissionDetail, SubmissionListItem, SubmissionPage } from "./types";
-import { idAtTime, listNotes, type NoteViewer } from "./inbox";
+import { idAt } from "../ids";
+import { listNotes, PICKED_SQL, type NoteViewer } from "./inbox";
 import { parseSourceMeta } from "../source";
 
 export const PAGE_SIZE = 50;
@@ -73,10 +74,10 @@ export async function listSubmissions(
   const show: InboxShow = opts.spam ? "all" : (opts.show ?? "all");
   let upper = cursorOk(opts.cursor);
   if (opts.to !== undefined) {
-    const bound = idAtTime(opts.to);
+    const bound = idAt("sub", opts.to);
     if (bound < upper) upper = bound;
   }
-  const lower = opts.from !== undefined ? idAtTime(opts.from) : "sub_";
+  const lower = opts.from !== undefined ? idAt("sub", opts.from) : "sub_";
 
   // Residual conditions: checked row by row inside the window, never as an unbounded scan.
   const residual: string[] = [];
@@ -108,11 +109,12 @@ export async function listSubmissions(
   let rows: Record<string, any>[];
   let nextCursor: string | null = null;
   let scannedToEnd = true;
+  // "+owner_id": a plain check. As an index choice it would read the whole account instead of this form.
 
   if (residual.length === 0) {
     const { results } = await env.DB.prepare(
       `SELECT ${LIST_COLS} FROM submissions s
-        WHERE form_id = ?1 AND owner_id = ?2 AND is_spam = ?3 AND id < ?4 AND id >= ?5${live}
+        WHERE form_id = ?1 AND +owner_id = ?2 AND is_spam = ?3 AND id < ?4 AND id >= ?5${live}
         ORDER BY id DESC LIMIT ?6`,
     )
       .bind(formId, ownerId, spam, upper, lower, PAGE_SIZE + 1)
@@ -125,7 +127,7 @@ export async function listSubmissions(
       env.DB.prepare(
         `SELECT ${LIST_COLS} FROM submissions s
           WHERE s.seq IN (SELECT seq FROM (${window}))
-            AND s.owner_id = ?2 AND ${residual.join(" AND ")}
+            AND +s.owner_id = ?2 AND ${residual.join(" AND ")}
           ORDER BY s.id DESC LIMIT ?7`,
       ).bind(formId, ownerId, spam, upper, lower, SEARCH_WINDOW, PAGE_SIZE + 1, ...params),
       env.DB.prepare(
@@ -217,15 +219,14 @@ export async function markSpam(env: Env, ownerId: string, formId: string, ids: s
   await assertFormOwner(env, ownerId, formId);
   const list = ids.slice(0, 100);
   if (list.length === 0) return { changed: 0 };
-  const ph = list.map((_, i) => `?${i + 4}`).join(",");
   // One batch (one transaction): the move and the recount can never drift apart.
   const [changed] = await env.DB.batch([
     env.DB.prepare(
       // Moving between Inbox and Spam also moves the row onto that folder's retention (spam is shorter).
-      `UPDATE submissions SET is_spam = ?3, spam_reason = CASE WHEN ?3 = 1 THEN 'manual' ELSE NULL END,
-              expires_at = ${expiresAtForForm("submissions.form_id", "submissions.created_at", "?3")}
-        WHERE form_id = ?1 AND owner_id = ?2 AND is_spam <> ?3 AND id IN (${ph}) RETURNING id`,
-    ).bind(formId, ownerId, spam ? 1 : 0, ...list),
+      `UPDATE submissions SET is_spam = ?4, spam_reason = CASE WHEN ?4 = 1 THEN 'manual' ELSE NULL END,
+              expires_at = ${expiresAtForForm("submissions.form_id", "submissions.created_at", "?4")}
+        WHERE ${PICKED_SQL} AND is_spam <> ?4 RETURNING id`,
+    ).bind(formId, ownerId, JSON.stringify(list), spam ? 1 : 0),
     recountForm(env, formId, ownerId),
   ]);
   const n = changed.results.length;
@@ -236,30 +237,30 @@ export async function deleteSubmissions(env: Env, ownerId: string, formId: strin
   await assertFormOwner(env, ownerId, formId);
   const list = ids.slice(0, 100);
   if (list.length === 0) return { deleted: 0 };
-  const ph = list.map((_, i) => `?${i + 3}`).join(",");
+  const picked = JSON.stringify(list);
+  const owned = `(SELECT id FROM submissions WHERE ${PICKED_SQL})`;
   const [, , , , , res] = await env.DB.batch([
     // Send records go with their submission (same scope: only rows this owner's form really holds).
     env.DB.prepare(
-      `DELETE FROM notification_sends WHERE submission_id IN (SELECT id FROM submissions WHERE form_id = ?1 AND owner_id = ?2 AND id IN (${ph}))`,
-    ).bind(formId, ownerId, ...list),
+      `DELETE FROM notification_sends WHERE submission_id IN ${owned}`,
+    ).bind(formId, ownerId, picked),
     // Autoresponder log rows inside the 24 h cap window stay (HMAC of the address only; the cron drops them after
     // 7 days): deleting a submission must not reset the per-address and per-form caps (T03, security review).
     env.DB.prepare(
-      `DELETE FROM autoresponder_sends WHERE created_at <= ?${list.length + 3}
-          AND submission_id IN (SELECT id FROM submissions WHERE form_id = ?1 AND owner_id = ?2 AND id IN (${ph}))`,
-    ).bind(formId, ownerId, ...list, Date.now() - 86_400_000),
+      `DELETE FROM autoresponder_sends WHERE created_at <= ?4 AND submission_id IN ${owned}`,
+    ).bind(formId, ownerId, picked, Date.now() - 86_400_000),
     env.DB.prepare(
-      `DELETE FROM deliveries WHERE submission_id IN (SELECT id FROM submissions WHERE form_id = ?1 AND owner_id = ?2 AND id IN (${ph}))`,
-    ).bind(formId, ownerId, ...list),
+      `DELETE FROM deliveries WHERE submission_id IN ${owned}`,
+    ).bind(formId, ownerId, picked),
     // W1-C: notes go with their submission.
     env.DB.prepare(
-      `DELETE FROM submission_notes WHERE form_id = ?1 AND submission_id IN (SELECT id FROM submissions WHERE form_id = ?1 AND owner_id = ?2 AND id IN (${ph}))`,
-    ).bind(formId, ownerId, ...list),
+      `DELETE FROM submission_notes WHERE form_id = ?1 AND submission_id IN ${owned}`,
+    ).bind(formId, ownerId, picked),
     // Files: due now; the uploads cron deletes the R2 objects and rows (src/server/uploads).
     env.DB.prepare(
-      `UPDATE uploads SET expires_at = 0 WHERE submission_id IN (SELECT id FROM submissions WHERE form_id = ?1 AND owner_id = ?2 AND id IN (${ph}))`,
-    ).bind(formId, ownerId, ...list),
-    env.DB.prepare(`DELETE FROM submissions WHERE form_id = ?1 AND owner_id = ?2 AND id IN (${ph}) RETURNING id`).bind(formId, ownerId, ...list),
+      `UPDATE uploads SET expires_at = 0 WHERE submission_id IN ${owned}`,
+    ).bind(formId, ownerId, picked),
+    env.DB.prepare(`DELETE FROM submissions WHERE ${PICKED_SQL} RETURNING id`).bind(formId, ownerId, picked),
     recountForm(env, formId, ownerId),
   ]);
   return { deleted: res.results.length };

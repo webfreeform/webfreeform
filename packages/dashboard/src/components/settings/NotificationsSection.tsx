@@ -54,8 +54,8 @@ export function NotificationsSection({ form, icon }: { form: FormDetail; icon: R
     showEmpty: s.emailShowEmpty,
     context: s.emailContext,
   });
-  const [d, set] = useDraft(initial, [form]);
   const i = initial();
+  const [d, set, sent] = useDraft(i);
   // A single recipient is always To (the role picker only shows from two up).
   const pick = (r: RecipientDelivery, x: typeof d) => x.ids.filter((id) => (x.ids.length > 1 ? (x.roles[id] ?? "to") : "to") === r);
   const rolesChanged = !sameSet(pick("cc", d), pick("cc", i)) || !sameSet(pick("bcc", d), pick("bcc", i));
@@ -114,7 +114,7 @@ export function NotificationsSection({ form, icon }: { form: FormDetail; icon: R
       icon={icon}
       title="Email notifications"
       description="Who gets an email for each submission, and how it looks in their inbox. Spam is never emailed."
-      onSubmit={() => save.mutate(patch())}
+      onSubmit={() => save.mutate(patch(), sent())}
       footer={<SaveButton pending={save.isPending} dirty={dirty && !noTo && !rulesIncomplete} />}
     >
       <RecipientPicker

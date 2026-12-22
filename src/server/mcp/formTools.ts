@@ -4,9 +4,10 @@ import { appOrigin } from "../auth/urls";
 import { AppError } from "../app/errors";
 import { createForm, duplicateForm, getFormDetail, setFormPaused, updateFormSettings, type SettingsInput } from "../app/forms";
 import type { ApiScope } from "../app/features";
-import type { FormDetail } from "../app/types";
+import type { FormDetail, LinkedEmail } from "../app/types";
 import { integrationCreateSchema } from "../app/validation";
 import type { Env } from "../env";
+import { ADDRESS_STATUS_SQL, DELIVERABLE_SQL } from "../forms";
 import { createUrlIntegration } from "../integrations/create";
 import { listIntegrations, toSummary } from "../integrations/store";
 import { addLinkedEmail, listLinkedEmails } from "../recipients";
@@ -74,17 +75,18 @@ async function ownerAccount(env: Env, id: string): Promise<{ id: string; email: 
 /** Turn recipient emails into verified linked-address ids; explain how to fix anything that isn't verified yet. */
 async function recipientIds(env: Env, ownerId: string, emails: string[]): Promise<string[]> {
   const { results } = await env.DB.prepare(
-    `SELECT id, lower(email) AS email, verified_at, unsubscribed_at FROM recipient_addresses WHERE owner_id = ?1`,
+    `SELECT a.id, lower(a.email) AS email, ${ADDRESS_STATUS_SQL} AS status FROM recipient_addresses a WHERE a.owner_id = ?1`,
   )
     .bind(ownerId)
-    .all<{ id: string; email: string; verified_at: number | null; unsubscribed_at: number | null }>();
+    .all<{ id: string; email: string; status: LinkedEmail["status"] }>();
   const ids: string[] = [];
   for (const raw of emails) {
     const e = raw.trim().toLowerCase();
     const row = results.find((r) => r.email === e);
     if (!row) throw new AppError(400, `${raw} is not a linked email yet. Call add_recipient_email first, then ask the user to verify it.`, "recipient_emails");
-    if (row.unsubscribed_at) throw new AppError(400, `${raw} has unsubscribed from WebfreeForm emails. The user can turn them back on in the dashboard under Linked emails.`, "recipient_emails");
-    if (!row.verified_at) throw new AppError(400, `${raw} is not verified yet. Tell the user: "${verifyMessage(raw)}" Wait until they say they've verified, then try again.`, "recipient_emails");
+    if (row.status === "bounced") throw new AppError(400, `Mail to ${raw} bounced, so it can't receive submissions. The user can send a new confirmation in the dashboard under Linked emails.`, "recipient_emails");
+    if (row.status === "unsubscribed") throw new AppError(400, `${raw} has unsubscribed from WebfreeForm emails. The user can turn them back on in the dashboard under Linked emails.`, "recipient_emails");
+    if (row.status === "pending") throw new AppError(400, `${raw} is not verified yet. Tell the user: "${verifyMessage(raw)}" Wait until they say they've verified, then try again.`, "recipient_emails");
     ids.push(row.id);
   }
   return ids;
@@ -94,7 +96,7 @@ async function recipientIds(env: Env, ownerId: string, emails: string[]): Promis
 async function defaultRecipient(env: Env, ownerId: string): Promise<string[]> {
   const row = await env.DB.prepare(
     `SELECT a.id FROM recipient_addresses a JOIN users u ON u.id = a.owner_id
-      WHERE a.owner_id = ?1 AND a.verified_at IS NOT NULL AND a.unsubscribed_at IS NULL
+      WHERE a.owner_id = ?1 AND ${DELIVERABLE_SQL}
       ORDER BY lower(a.email) = lower(u.email) DESC, a.created_at LIMIT 1`,
   )
     .bind(ownerId)
@@ -114,7 +116,7 @@ function formView(ctx: FormToolContext, f: FormDetail) {
     submit_url: submitUrl(ctx),
     submission_count: f.submissionCount,
     created_at: iso(f.createdAt),
-    recipients: f.recipients.map((r) => ({ email: r.email, verified: r.verified, delivery: r.delivery })),
+    recipients: f.recipients.map((r) => ({ email: r.email, verified: r.status === "verified", status: r.status, delivery: r.delivery })),
     settings: {
       redirect_url: s.redirectUrl,
       allowed_domains: s.allowedDomains,
@@ -348,7 +350,17 @@ export const FORM_TOOLS: FormTool[] = [
     annotations: { title: "List recipient emails", ...read },
     args: z.object({}).passthrough(),
     run: async (ctx: FormToolContext) => {
-      const emails = await listLinkedEmails(ctx.env, await ownerAccount(ctx.env, ctx.key.ownerId));
+      let emails = await listLinkedEmails(ctx.env, await ownerAccount(ctx.env, ctx.key.ownerId));
+      if (ctx.key.formIds !== null) {
+        // A key limited to some forms sees the addresses on those forms, not the whole account's.
+        const { results } = await ctx.env.DB.prepare(
+          `SELECT DISTINCT address_id AS id FROM form_recipients WHERE form_id IN (SELECT value FROM json_each(?1))`,
+        )
+          .bind(JSON.stringify(ctx.key.formIds))
+          .all<{ id: string }>();
+        const own = new Set(results.map((r) => r.id));
+        emails = emails.filter((e) => own.has(e.id));
+      }
       return { data: emails.map((e) => ({ email: e.email, status: e.status })) };
     },
   },

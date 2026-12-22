@@ -1,6 +1,6 @@
 import { quotaEmail } from "./email/templates/quota";
 import type { Env } from "./env";
-import { sendEmail } from "./mailer";
+import { sendOwnerEmailOnce } from "./ownerEmail";
 
 /**
  * Monthly submission quota (plans.monthly_submissions, or users.submission_limit_override; NULL = unlimited).
@@ -87,30 +87,24 @@ export async function onUsageCounted(
   }
   const level = alertThreshold(used, limit);
   if (!level || !owner.email || !dashboardOrigin) return;
-  const kind = `quota_${level}`;
-  const claim = await env.DB.prepare(
-    `INSERT INTO owner_email_log (owner_id, kind, period, sent_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING`,
-  )
-    .bind(owner.id, kind, month, now)
-    .run();
-  if (!claim.meta.changes) return; // already sent (or skipped) this month
-  const pref = await env.DB.prepare(`SELECT quota_alerts FROM user_preferences WHERE user_id = ?1`)
-    .bind(owner.id)
-    .first<{ quota_alerts: number }>();
-  if (pref && pref.quota_alerts === 0) return; // alerts off: the claim stays, so nothing is retried
-  const mail = quotaEmail({
-    appName: env.APP_NAME,
-    used,
-    limit,
-    planName: owner.planName,
-    url: `${dashboardOrigin}/account/billing`,
-    preferencesUrl: `${dashboardOrigin}/account/preferences`,
-    reached: level === 100,
-  });
-  const res = await sendEmail(env, { from: { email: env.MAIL_FROM, name: env.APP_NAME }, to: owner.email, ...mail });
-  if (!res.ok) {
-    console.error("Quota email failed", res.error);
-    // Release the claim so the next counted submission tries again.
-    await env.DB.prepare(`DELETE FROM owner_email_log WHERE owner_id = ?1 AND kind = ?2 AND period = ?3`).bind(owner.id, kind, month).run();
-  }
+  await sendOwnerEmailOnce(
+    env,
+    { ownerId: owner.id, to: owner.email, kind: `quota_${level}`, period: month },
+    async () => {
+      const pref = await env.DB.prepare(`SELECT quota_alerts FROM user_preferences WHERE user_id = ?1`)
+        .bind(owner.id)
+        .first<{ quota_alerts: number }>();
+      if (pref?.quota_alerts === 0) return null;
+      return quotaEmail({
+        appName: env.APP_NAME,
+        used,
+        limit,
+        planName: owner.planName,
+        url: `${dashboardOrigin}/account/billing`,
+        preferencesUrl: `${dashboardOrigin}/account/preferences`,
+        reached: level === 100,
+      });
+    },
+    now,
+  );
 }

@@ -180,7 +180,7 @@ Changing `_config.yml` needs a restart of `jekyll serve`; it does not reload con
 - It works on `localhost` but not on GitHub Pages. Add the live host, such as `username.github.io` or your custom domain, to **Allowed domains**.
 - The redirect is ignored. The redirect host must match the page's host exactly. On a project site, check that `baseurl` is set so `absolute_url` includes the repository path.
 - `Missing access_key. Add a hidden access_key field to your form.` The `wff_access_key` setting is missing or misspelt, or `jekyll serve` was started before you added it.
-- `429 Too many requests`. One visitor sent more than 20 posts in a minute (then blocked for an hour), the form got more than 60 in a minute, or the account reached its monthly limit. See [pricing](/pricing).
+- `429 Too many requests`. One visitor sent more than 20 posts in a minute (and is blocked for an hour if they keep going), the form got more than 120 in a minute, or the account reached its monthly limit. See [pricing](/pricing).
 - The email went to junk. Mark it as not spam and add the sender to your contacts. See [contact form emails going to spam](/docs/help/emails-in-spam).
 
 Every error message is listed in the [submit API reference](/docs/reference/submit-api#errors).

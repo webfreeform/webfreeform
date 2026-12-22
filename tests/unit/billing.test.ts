@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getBillingState, handleDodoWebhook, startCheckout, syncSubscription, setRenewal, stopRenewalsForDeletion } from "../../src/server/billing";
+import { getBillingState, handleDodoWebhook, retryRenewalsOfDeletedAccounts, startCheckout, syncSubscription, setRenewal, stopRenewalsForDeletion } from "../../src/server/billing";
 import { billingConfig } from "../../src/server/billing/dodo";
 import { signWebhook, verifyWebhookSignature } from "../../src/server/billing/webhookSignature";
 import type { Env } from "../../src/server/env";
+import { purgeDeletedData } from "../../src/server/purge";
 import { createD1, createKv, seedOwner } from "./helpers/d1";
 
 const SECRET = `whsec_${btoa("0123456789abcdef0123456789abcdef")}`;
@@ -280,5 +281,65 @@ describe("checkout, plan switch, portal and renewal", () => {
     expect(await setRenewal(env, "usr_a", true)).toMatchObject({ cancelAtPeriodEnd: false });
     await stopRenewalsForDeletion(env, "usr_a");
     expect(subs.get("sub_test1")!.cancel_at_next_billing_date).toBe(true);
+  });
+
+  describe("with two subscriptions, the older one already told to end", () => {
+    async function twoSubs() {
+      const t = setup();
+      const later = (ms: number) => new Date(Date.now() + ms).toISOString();
+      await deliver(t.env, "subscription.active", sub({ id: "sub_pro" }), later(0));
+      await deliver(t.env, "subscription.active", sub({ id: "sub_agency", product: "pdt_am" }), later(1000));
+      expect(t.subs.get("sub_pro")!.cancel_at_next_billing_date).toBe(true);
+      return { ...t, later };
+    }
+
+    it("the billing page shows the one that goes on", async () => {
+      const { env } = await twoSubs();
+      expect((await getBillingState(env, "usr_a")).subscription).toMatchObject({ plan: "agency" });
+    });
+
+    it("Cancel stops every renewal", async () => {
+      const { env, subs } = await twoSubs();
+      await setRenewal(env, "usr_a", false);
+      expect([...subs.values()].map((s) => s.cancel_at_next_billing_date)).toEqual([true, true]);
+    });
+
+    it("a late event for the ending one doesn't stop the other", async () => {
+      const { env, subs, later } = await twoSubs();
+      await deliver(env, "subscription.updated", subs.get("sub_pro"), later(2000));
+      expect(subs.get("sub_agency")!.cancel_at_next_billing_date).toBe(false);
+    });
+  });
+
+  it("a subscription that ended without us hearing of it doesn't hold up the purge", async () => {
+    const { env, db, subs } = setup();
+    await deliver(env, "subscription.active", sub());
+    db.prepare(`UPDATE users SET deleted_at = 1 WHERE id = 'usr_a'`).run();
+    subs.get("sub_test1")!.status = "cancelled";
+    const dodo = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) =>
+      init.method === "PATCH" ? Response.json({ message: "subscription is not active" }, { status: 409 }) : dodo(url, init),
+    );
+    await purgeDeletedData(env);
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM users WHERE id = 'usr_a'`).get()).toEqual({ n: 0 });
+  });
+
+  it("a deleted account Dodo couldn't be told about is not purged until its renewal is stopped", async () => {
+    const { env, db, subs } = setup();
+    await deliver(env, "subscription.active", sub());
+    const now = Date.now();
+    db.prepare(`UPDATE users SET deleted_at = ? WHERE id = 'usr_a'`).run(now - 40 * 86_400_000);
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const live = subs.get("sub_test1")!;
+    const dodo = globalThis.fetch;
+    vi.stubGlobal("fetch", async () => new Response("down", { status: 503 }));
+    await purgeDeletedData(env, now);
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM users WHERE id = 'usr_a'`).get()).toEqual({ n: 1 });
+    vi.stubGlobal("fetch", dodo);
+    expect(await retryRenewalsOfDeletedAccounts(env)).toEqual({ stopped: 1 });
+    expect(live.cancel_at_next_billing_date).toBe(true);
+    await purgeDeletedData(env, now);
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM users WHERE id = 'usr_a'`).get()).toEqual({ n: 0 });
+    quiet.mockRestore();
   });
 });

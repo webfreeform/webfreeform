@@ -1,5 +1,5 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { notifyManager, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { ApiError, api, errorMessage, type FormDetail, type SettingsPatch } from "../../lib/api";
 import { qk } from "../../lib/queries";
@@ -20,6 +20,7 @@ export function useSave(form: FormDetail, label: string) {
       qc.setQueryData(qk.form(form.id), { ok: true, form: res.form });
       qc.invalidateQueries({ queryKey: qk.forms });
       qc.invalidateQueries({ queryKey: qk.dashboard });
+      qc.invalidateQueries({ queryKey: qk.formSites(form.id) }); // allowed domains decide which sites count as turned away
       toast.success(`${label} saved`);
     },
     onError: (e) => toast.error(errorMessage(e)),
@@ -29,13 +30,36 @@ export function useSave(form: FormDetail, label: string) {
 export const fieldError = (m: { error: unknown }, field: string) =>
   m.error instanceof ApiError && m.error.field === field ? m.error.message : null;
 
-/** Local draft that resets whenever the saved form changes. */
-export function useDraft<T>(make: () => T, deps: unknown[]) {
-  const [d, setD] = useState<T>(make);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => setD(make()), deps);
-  const set = <K extends keyof T>(k: K, v: T[K]) => setD((x) => ({ ...x, [k]: v }));
-  return [d, set, setD] as const;
+/**
+ * A section's unsaved edits, laid over the saved values. Only what was edited is state, so a refresh of the form
+ * (another section saved, a refetch) shows through everywhere else and never wipes what someone is typing.
+ *
+ * `sent()` goes with the save: `save.mutate(patch, sent())`. Once it succeeds the edits it carried are dropped, and
+ * anything typed meanwhile stays, also when it puts back the value from before the save.
+ */
+export function useDraft<T extends object>(saved: T) {
+  const [edits, setEdits] = useState<Partial<T>>({});
+  const saving = useRef(false);
+  const d: T = { ...saved, ...edits };
+  const set = <K extends keyof T>(k: K, v: T[K]) =>
+    setEdits((e) => {
+      const { [k]: _, ...rest } = e;
+      return (Object.is(v, saved[k]) && !saving.current ? rest : { ...rest, [k]: v }) as Partial<T>;
+    });
+  const sent = () => {
+    saving.current = true;
+    return {
+      // Scheduled after the saved form has reached the screen, so the old value never flashes in between.
+      onSuccess: () =>
+        notifyManager.schedule(() =>
+          setEdits((e) => Object.fromEntries(Object.entries(e).filter(([k, v]) => !Object.is(v, d[k as keyof T]))) as Partial<T>),
+        ),
+      onSettled: () => {
+        saving.current = false;
+      },
+    };
+  };
+  return [d, set, sent] as const;
 }
 
 export function SaveButton({ pending, dirty = true }: { pending: boolean; dirty?: boolean }) {

@@ -15,6 +15,9 @@ import { safeNext } from "../lib/utils";
 import { setSignupOptIn, subscribe } from "../lib/newsletter";
 import { siteUrl } from "../lib/site";
 
+/** Focusing the field on a phone would open the keyboard over the page before the owner has read it. */
+const finePointer = !window.matchMedia("(pointer: coarse)").matches;
+
 /** One magic-link flow for sign-in and sign-up; only the copy differs. */
 export default function LoginPage({ mode: routeMode }: { mode: "login" | "signup" }) {
   const [params] = useSearchParams();
@@ -25,12 +28,8 @@ export default function LoginPage({ mode: routeMode }: { mode: "login" | "signup
   const session = useSession();
   const config = useQuery({ queryKey: ["config"], queryFn: api.config, staleTime: Infinity });
   const [email, setEmail] = useState("");
-  const [sentTo, setSentTo] = useState<string | null>(null);
   // Sign-up only: "Email me about new tools", never ticked by default.
   const [optIn, setOptIn] = useState(false);
-  const [dev, setDev] = useState(false);
-  // Don't open the phone keyboard over the page before the owner has read it.
-  const [finePointer] = useState(() => typeof window === "undefined" || !window.matchMedia("(pointer: coarse)").matches);
 
   const send = useMutation({
     mutationFn: async (addr: string) => {
@@ -43,10 +42,9 @@ export default function LoginPage({ mode: routeMode }: { mode: "login" | "signup
         setSignupOptIn("sent");
         void subscribe(addr.trim(), "checkout");
       }
-      setSentTo(addr.trim().toLowerCase());
-      setDev(!!config.data?.dev);
     },
   });
+  const sentTo = send.isSuccess ? send.variables.trim().toLowerCase() : null;
   const google = useMutation({
     mutationFn: async () => {
       const { error } = await authClient.signIn.social({
@@ -82,8 +80,8 @@ export default function LoginPage({ mode: routeMode }: { mode: "login" | "signup
             If <strong className="text-paper [overflow-wrap:anywhere]" dir="auto">{sentTo}</strong> can sign in, a link is on its way. It works once and expires in 15 minutes.
           </p>
           <SpamHint className="mt-4" />
-          {dev && <DevInboxHelper email={sentTo} />}
-          <Button variant="ghost" className="mt-6" onClick={() => (setSentTo(null), send.reset())}>
+          {config.data?.dev && <DevInboxHelper email={sentTo} />}
+          <Button variant="ghost" className="mt-6" onClick={() => send.reset()}>
             <ArrowLeft aria-hidden="true" /> Use a different email
           </Button>
         </div>
@@ -104,7 +102,7 @@ export default function LoginPage({ mode: routeMode }: { mode: "login" | "signup
         ) : (
           <>
             New here?{" "}
-            <Link className="text-mist underline-offset-2 hover:text-paper hover:underline" to="/login?signup=1">
+            <Link className="text-mist underline-offset-2 hover:text-paper hover:underline" to={`/login?signup=1${next ? `&next=${encodeURIComponent(next)}` : ""}`}>
               Create a free account
             </Link>
           </>

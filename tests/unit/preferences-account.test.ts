@@ -68,7 +68,6 @@ describe("suppression list", () => {
     addr.run("adr_5", "usr_b", "other@example.test", 5, null, null); // another tenant
     // Added but never verified: its platform-wide suppression stays hidden (security review).
     db.prepare(`INSERT INTO recipient_addresses (id, owner_id, email, created_at) VALUES ('adr_6', 'usr_a', 'probe@example.test', 1)`).run();
-    db.prepare(`INSERT INTO form_recipients (form_id, address_id, unsubscribed_at, created_at) VALUES ('frm_a', 'adr_3', 30, 1)`).run();
     db.prepare(`INSERT INTO suppressions (email, reason, created_at) VALUES ('global@example.test', 'complaint', 40), ('stranger@example.test', 'hard_bounce', 50), ('probe@example.test', 'complaint', 55)`).run();
     // An autoresponse skipped because the visitor blocked them (address from the owner's own submission).
     db.prepare(`INSERT INTO submissions (id, form_id, owner_id, created_at, fields, email) VALUES ('sub_1', 'frm_a', 'usr_a', 60, '{}', 'visitor@example.test')`).run();
@@ -80,7 +79,6 @@ describe("suppression list", () => {
     expect(list).toEqual([
       { email: "visitor@example.test", reason: "autoresponder_blocked", formId: "frm_a", since: 70 },
       { email: "global@example.test", reason: "complained", formId: null, since: 40 },
-      { email: "ok@example.test", reason: "unsubscribed", formId: "frm_a", since: 30 },
       { email: "bounce@example.test", reason: "bounced", formId: null, since: 20 },
       { email: "unsub@example.test", reason: "unsubscribed", formId: null, since: 10 },
     ]);

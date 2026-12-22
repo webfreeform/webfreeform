@@ -2,11 +2,11 @@ import { encryptSecret } from "../crypto";
 import type { Env } from "../env";
 import { isDev } from "../env";
 import { isCaptchaTestSecret } from "../captcha";
-import { newId, ulid } from "../ids";
+import { idAt, newId } from "../ids";
 import { AppError, bad, notFound, optText, optUrl } from "./errors";
 import { getPlan } from "./plans";
 import { DAY_MS, expiresAtForForm, GRACE_PERIOD_DAYS } from "../retention";
-import { deliverableRecipients } from "../forms";
+import { ADDRESS_STATUS_SQL, DELIVERABLE_SQL, deliverableRecipients } from "../forms";
 import { parseAllowedDomains } from "../origin";
 import { looksLikeEmail } from "../parse";
 import { featureLimits, EMAIL_TEMPLATES, SPAM_LEVELS, type EmailTemplate, type RecipientDelivery, type SpamLevel } from "./features";
@@ -19,6 +19,7 @@ import {
   type FormDetail,
   type FormSummary,
   type FormUsage,
+  type LinkedEmail,
   type RecipientCondition,
   type RecipientRule,
   type RestoreFormResult,
@@ -138,14 +139,14 @@ export async function assertFormOwner(env: Env, ownerId: string, formId: string)
 export async function getFormDetail(env: Env, ownerId: string, formId: string): Promise<FormDetail> {
   const r = await formRow(env, ownerId, formId);
   const { results } = await env.DB.prepare(
-    `SELECT a.id, a.email, a.verified_at, fr.unsubscribed_at, fr.delivery, fr.cond_field, fr.cond_op, fr.cond_value, fr.frequency
+    `SELECT a.id, a.email, ${ADDRESS_STATUS_SQL} AS status, fr.delivery, fr.cond_field, fr.cond_op, fr.cond_value, fr.frequency
        FROM form_recipients fr JOIN recipient_addresses a ON a.id = fr.address_id
       WHERE fr.form_id = ?1 AND a.owner_id = ?2
       ORDER BY a.email`,
   )
     .bind(formId, ownerId)
     .all<{
-      id: string; email: string; verified_at: number | null; unsubscribed_at: number | null; delivery: string;
+      id: string; email: string; status: LinkedEmail["status"]; delivery: string;
       cond_field: string | null; cond_op: string | null; cond_value: string | null; frequency: string;
     }>();
   const extra = await env.DB.prepare(`SELECT digest_hour, custom_template, email_show_empty, email_context FROM forms WHERE id = ?1`)
@@ -208,8 +209,7 @@ export async function getFormDetail(env: Env, ownerId: string, formId: string): 
     recipients: results.map((a) => ({
       id: a.id,
       email: a.email,
-      verified: a.verified_at !== null,
-      unsubscribed: a.unsubscribed_at !== null,
+      status: a.status,
       delivery: (a.delivery === "cc" || a.delivery === "bcc" ? a.delivery : "to") as RecipientDelivery,
       condition: conditionFromRow(a.cond_field, a.cond_op, a.cond_value),
       frequency: a.frequency === "daily" ? ("daily" as const) : ("instant" as const),
@@ -217,8 +217,11 @@ export async function getFormDetail(env: Env, ownerId: string, formId: string): 
   };
 }
 
-/** Validate a recipient selection: owned by this owner, verified, de-duplicated and within the plan limit. */
-async function checkRecipients(env: Env, ownerId: string, planId: string, ids: unknown): Promise<string[]> {
+/**
+ * Validate a recipient selection: owned by this owner, able to get mail, de-duplicated and within the plan limit. An
+ * address already on `formId` may stay whatever its state, so one that bounced later doesn't block saving the others.
+ */
+async function checkRecipients(env: Env, ownerId: string, planId: string, ids: unknown, formId: string | null = null): Promise<string[]> {
   if (!Array.isArray(ids)) throw bad("Choose at least one recipient.", "recipientIds");
   const unique = [...new Set(ids.filter((x): x is string => typeof x === "string"))];
   if (unique.length === 0) throw bad("Choose at least one verified email to receive submissions.", "recipientIds");
@@ -229,12 +232,12 @@ async function checkRecipients(env: Env, ownerId: string, planId: string, ids: u
       "recipientIds",
     );
   }
-  const placeholders = unique.map((_, i) => `?${i + 2}`).join(",");
   const { results } = await env.DB.prepare(
-    `SELECT id FROM recipient_addresses
-      WHERE owner_id = ?1 AND id IN (${placeholders}) AND verified_at IS NOT NULL AND unsubscribed_at IS NULL`,
+    `SELECT a.id FROM recipient_addresses a
+      WHERE a.owner_id = ?1 AND a.id IN (SELECT value FROM json_each(?2))
+        AND (${DELIVERABLE_SQL} OR EXISTS (SELECT 1 FROM form_recipients fr WHERE fr.form_id = ?3 AND fr.address_id = a.id))`,
   )
-    .bind(ownerId, ...unique)
+    .bind(ownerId, JSON.stringify(unique), formId)
     .all<{ id: string }>();
   if (results.length !== unique.length) throw bad("Only verified linked emails can receive submissions.", "recipientIds");
   return unique;
@@ -333,26 +336,31 @@ export async function insertForm(env: Env, ownerId: string, name: string, websit
   return { id, accessKey };
 }
 
-function normDomains(v: unknown): string[] {
+/** Allowed domains as typed: bare host names, or "*.example.com" for a domain and all its subdomains (origin.ts hostMatches). */
+export function normDomains(v: unknown): string[] {
   const list = Array.isArray(v) ? v : typeof v === "string" ? v.split(/[\s,;]+/) : [];
   const out = new Set<string>();
   for (const raw of list) {
     if (typeof raw !== "string") continue;
     let d = raw.trim().toLowerCase();
     if (!d) continue;
-    d = d.replace(/^[a-z]+:\/\//, "").replace(/[/?#].*$/, "").replace(/:\d+$/, "").replace(/^\*\./, "");
+    d = d.replace(/^[a-z]+:\/\//, "").replace(/[/?#].*$/, "").replace(/:\d+$/, "");
+    const wildcard = d.startsWith("*.");
+    if (wildcard) d = d.slice(2);
     let host: string;
     try {
       host = new URL(`https://${d}`).hostname;
     } catch {
       throw bad(`"${raw.slice(0, 60)}" is not a valid domain.`, "allowedDomains");
     }
-    if (!host.includes(".") && host !== "localhost") throw bad(`"${raw.slice(0, 60)}" is not a valid domain.`, "allowedDomains");
-    out.add(host);
+    if ((!host.includes(".") && host !== "localhost") || host.includes("*")) throw bad(`"${raw.slice(0, 60)}" is not a valid domain.`, "allowedDomains");
+    out.add(wildcard ? `*.${host}` : host);
   }
-  if (out.size > 20) throw bad("Add at most 20 domains.", "allowedDomains");
+  if (out.size > MAX_ALLOWED_DOMAINS) throw bad(`Add at most ${MAX_ALLOWED_DOMAINS} domains.`, "allowedDomains");
   return [...out];
 }
+
+export const MAX_ALLOWED_DOMAINS = 20;
 
 export interface SettingsInput {
   name?: unknown;
@@ -413,8 +421,7 @@ function optMultiline(v: unknown, max: number, field: string): string | null {
 /** One of this owner's verified, subscribed linked emails (for autoresponder Reply-To). */
 async function verifiedOwnAddress(env: Env, ownerId: string, email: string): Promise<boolean> {
   const row = await env.DB.prepare(
-    `SELECT 1 AS x FROM recipient_addresses WHERE owner_id = ?1 AND email = ?2 AND verified_at IS NOT NULL
-        AND unsubscribed_at IS NULL AND bounced_at IS NULL AND complained_at IS NULL`,
+    `SELECT 1 AS x FROM recipient_addresses a WHERE a.owner_id = ?1 AND a.email = ?2 AND ${DELIVERABLE_SQL}`,
   )
     .bind(ownerId, email.toLowerCase())
     .first();
@@ -666,7 +673,7 @@ export async function updateFormSettings(env: Env, owner: { id: string; plan: st
   ];
   let selected: string[] | null = null;
   let deliveryStmt: D1PreparedStatement | null = null;
-  if (has("recipientIds")) selected = await checkRecipients(env, owner.id, owner.plan, input.recipientIds);
+  if (has("recipientIds")) selected = await checkRecipients(env, owner.id, owner.plan, input.recipientIds, formId);
   if (has("ccIds") || has("bccIds")) {
     if (!limits.notifications.ccBcc) throw new AppError(403, "CC and BCC are not part of your plan.", "ccIds");
     const pool = selected ?? (await env.DB.prepare(`SELECT address_id FROM form_recipients WHERE form_id = ?1`).bind(formId).all<{ address_id: string }>()).results.map((r) => r.address_id);
@@ -725,9 +732,11 @@ export async function updateFormSettings(env: Env, owner: { id: string; plan: st
       );
     }
   }
-  if (retention !== cur.retention_days || keepForever !== cur.keep_forever) {
-    // Re-date stored submissions on the new retention (runs after the forms UPDATE in the same batch). One
-    // statement over idx_submissions_form_inbox; the retention cron then deletes what is now past its date.
+  // null = the plan's default, which is also the longest a plan allows.
+  const days = (forever: number, d: number | null) => (forever ? Infinity : (d ?? Number.MAX_SAFE_INTEGER));
+  if (days(keepForever, retention) < days(cur.keep_forever, cur.retention_days)) {
+    // Shorter than before: re-date the stored submissions (after the forms UPDATE in the same batch), and the cron
+    // deletes what is now past its date. Longer needs nothing: the cron re-checks every row before it deletes it.
     stmts.push(
       env.DB.prepare(
         `UPDATE submissions SET expires_at = ${expiresAtForForm("?1", "submissions.created_at", "submissions.is_spam")}
@@ -783,7 +792,7 @@ export async function duplicateForm(env: Env, owner: { id: string; plan: string 
     env.DB.prepare(
       `INSERT INTO form_recipients (form_id, address_id, created_at, delivery)
        SELECT ?3, fr.address_id, ?4, fr.delivery FROM form_recipients fr JOIN forms f ON f.id = fr.form_id
-        WHERE fr.form_id = ?1 AND f.owner_id = ?2 AND fr.unsubscribed_at IS NULL`,
+        WHERE fr.form_id = ?1 AND f.owner_id = ?2`,
     ).bind(formId, owner.id, id, now),
     // W1-D: digest hour and each recipient's condition and frequency.
     env.DB.prepare(
@@ -932,15 +941,14 @@ export async function restoreForm(env: Env, owner: { id: string; plan: string },
 export async function formUsage(env: Env, ownerId: string, formId: string, now = Date.now()): Promise<FormUsage> {
   const r = await formRow(env, ownerId, formId);
   // Submission ids are time-ordered ULIDs, so "the last 30 days" is an id range on idx_submissions_form_inbox.
-  const floor = `sub_${ulid(now - 30 * DAY_MS).slice(0, 10)}`;
-  const [recent, sources, stored] = await env.DB.batch([
+  const floor = idAt("sub", now - 30 * DAY_MS);
+  const [recent, sources] = await env.DB.batch([
     env.DB.prepare(`SELECT COUNT(*) AS n, MAX(created_at) AS last FROM submissions WHERE form_id = ?1 AND is_spam = 0 AND id >= ?2`).bind(formId, floor),
     env.DB.prepare(
       `SELECT site_url AS url, COUNT(*) AS n FROM submissions
         WHERE form_id = ?1 AND is_spam = 0 AND id >= ?2 AND site_url IS NOT NULL AND site_url <> ''
         GROUP BY site_url ORDER BY n DESC, site_url LIMIT 3`,
     ).bind(formId, floor),
-    env.DB.prepare(`SELECT COUNT(*) AS n FROM submissions WHERE form_id = ?1`).bind(formId),
   ]);
   return {
     last30Days: Number((recent.results[0] as { n: number } | undefined)?.n ?? 0),
@@ -948,6 +956,6 @@ export async function formUsage(env: Env, ownerId: string, formId: string, now =
     sources: (sources.results as { url: string; n: number }[]).map((s) => ({ url: s.url, count: s.n })),
     allowedDomains: parseAllowedDomains(r.allowed_domains) ?? [],
     website: r.website,
-    stored: Number((stored.results[0] as { n: number } | undefined)?.n ?? 0),
+    stored: r.submission_count + r.spam_count,
   };
 }

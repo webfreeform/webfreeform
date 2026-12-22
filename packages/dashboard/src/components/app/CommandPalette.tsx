@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMatch, useNavigate } from "react-router";
 import { useForms } from "../../lib/queries";
 import { DOCS, siteUrl } from "../../lib/site";
-import { cn } from "../../lib/utils";
+import { cn, isTyping } from "../../lib/utils";
 
 interface Command {
   id: string;
@@ -15,13 +15,6 @@ interface Command {
   keywords?: string;
   run: () => void;
 }
-
-const isTyping = (t: EventTarget | null) => {
-  const el = t as HTMLElement | null;
-  if (!el) return false;
-  const tag = el.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
-};
 
 /**
  * Global keyboard shortcuts (APP-FEEL §4): Ctrl/⌘ K palette, Ctrl/⌘ \\ sidebar, C new form, G then D/F/E/S, / search.

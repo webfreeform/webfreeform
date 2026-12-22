@@ -49,7 +49,7 @@ import { Tabs, TabsList, TabsTrigger } from "../../components/ui/tabs";
 import { ApiError, api, currentWorkspaceId, errorMessage, type FormDetail, type InboxShow, type SubmissionDetail, type SubmissionListItem } from "../../lib/api";
 import { mapCachedSubmissions, qk, submissionsQuery, type SubmissionPages, type SubmissionView } from "../../lib/queries";
 import { DOCS, siteUrl } from "../../lib/site";
-import { cn, fmtDate, fmtNumber, fmtRelative, safeHttpUrl } from "../../lib/utils";
+import { cn, fmtDate, fmtNumber, fmtRelative, isTyping, safeHttpUrl } from "../../lib/utils";
 import { useFormOutlet } from "./FormLayout";
 import { EditFieldsForm, LeadSection, NotesSection, SourceRows } from "./inbox/DetailSections";
 import { activeFilterCount, EMPTY_FILTERS, FilterBar, toServerFilters, type FilterState } from "./inbox/FilterBar";
@@ -71,15 +71,16 @@ function useColumnPrefs(formId: string) {
       return null;
     }
   });
-  useEffect(() => {
+  const save = (cols: string[] | null) => {
+    setHidden(cols);
     try {
-      if (hidden) localStorage.setItem(key, JSON.stringify(hidden));
+      if (cols) localStorage.setItem(key, JSON.stringify(cols));
       else localStorage.removeItem(key);
     } catch {
-      /* ignore */
+      /* private mode: remembered until the page closes */
     }
-  }, [key, hidden]);
-  return [hidden, setHidden] as const;
+  };
+  return [hidden, save] as const;
 }
 
 /**
@@ -206,10 +207,6 @@ const rowAsDetail = (s: SubmissionListItem): SubmissionDetail => ({
 });
 
 type FlagPatch = { starred?: boolean; archived?: boolean; read?: boolean };
-
-/** Typing in a field, or a dialog/menu is open: single-key shortcuts stay off. */
-const isTyping = (t: EventTarget | null) =>
-  t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || !!t.closest("[role=listbox],[role=menu]"));
 
 function findCachedRow(qc: ReturnType<typeof useQueryClient>, formId: string, id: string) {
   for (const [, d] of qc.getQueriesData<SubmissionPages>({ queryKey: qk.submissions(formId) }))
@@ -426,7 +423,7 @@ export default function SubmissionsTab() {
         if (!cur) return;
         e.preventDefault();
         if (k === "s") onFlag(openId, { starred: !cur.isStarred });
-        else onFlag(openId, { archived: cur.archivedAt === null });
+        else if (!cur.isSpam) onFlag(openId, { archived: cur.archivedAt === null }); // only the Inbox has an archive
       }
     };
     window.addEventListener("keydown", onKey);
@@ -515,7 +512,7 @@ export default function SubmissionsTab() {
         </div>
 
         <div className="flex min-w-0 flex-1 flex-col gap-2 md:flex-row md:items-center">
-          <SubmissionSearch formId={form.id} onSearch={onSearch} />
+          <SubmissionSearch onSearch={onSearch} />
           <div className="flex flex-wrap items-center gap-1 md:ml-auto">
             <Button
               variant="ghost"
@@ -792,7 +789,7 @@ export default function SubmissionsTab() {
 }
 
 /** Search box with its own state, so typing never re-renders the table. Debounced; Enter searches at once. */
-const SubmissionSearch = memo(function SubmissionSearch({ formId, onSearch }: { formId: string; onSearch: (q: string) => void }) {
+const SubmissionSearch = memo(function SubmissionSearch({ onSearch }: { onSearch: (q: string) => void }) {
   const [value, setValue] = useState("");
   const last = useRef("");
   const run = useCallback(
@@ -808,11 +805,6 @@ const SubmissionSearch = memo(function SubmissionSearch({ formId, onSearch }: { 
     const t = window.setTimeout(() => run(value), 300);
     return () => window.clearTimeout(t);
   }, [value, run]);
-  // A different form starts with an empty search.
-  useEffect(() => {
-    setValue("");
-    last.current = "";
-  }, [formId]);
   return (
     <form
       role="search"

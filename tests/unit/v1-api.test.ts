@@ -1,10 +1,12 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
-import { createApiKey } from "../../src/server/apikeys";
+import { createApiKey, type ApiKeyAuth } from "../../src/server/apikeys";
 import type { ApiScope } from "../../src/server/app/features";
 import type { Env, Job } from "../../src/server/env";
+import { newId } from "../../src/server/ids";
 import { quotaKey } from "../../src/server/quota";
 import { hourKey } from "../../src/server/v1/auth";
+import { v1ListSubmissions, type ListQuery } from "../../src/server/v1/data";
 import { looksLikeIp, normaliseFields } from "../../src/server/v1/create";
 import { v1Routes } from "../../src/server/v1/routes";
 import { createD1, createKv, seedOwner } from "./helpers/d1";
@@ -144,6 +146,25 @@ describe("GET /v1/submissions", () => {
     const p2 = (await (await call(`/v1/submissions?limit=10&cursor=${p1.next_cursor}`, { key: k })).json()) as { data: { id: string }[]; has_more: boolean; next_cursor: null };
     expect(p2.data.map((s) => s.id)).toEqual([sid(3), sid(2), sid(1)]);
     expect(p2).toMatchObject({ has_more: false, next_cursor: null });
+  });
+  it("with spam included (MCP), both folders come back as one list, newest first, across pages and since", async () => {
+    const { db, env } = setup();
+    const at = (min: number) => Date.UTC(2026, 11, 1, 12, min);
+    const ids = [0, 1, 2, 3, 4].map((m) => newId("sub", at(m)));
+    ids.forEach((id, i) =>
+      db.prepare(`INSERT INTO submissions (id, form_id, owner_id, created_at, is_spam, fields) VALUES (?, ?, 'usr_a', ?, ?, '{"m":"hello"}')`).run(id, FORM_A, at(i), i % 2),
+    );
+    const apiKey = { ownerId: "usr_a", formIds: null, scopes: ["submissions:read"] } as unknown as ApiKeyAuth;
+    const get = async (q: ListQuery) => {
+      const r = await v1ListSubmissions(env, apiKey, q, "https://api.example.test");
+      return { ids: r.data.map((s) => ids.indexOf(s.id)), next: r.next_cursor };
+    };
+    const first = await get({ includeSpam: true, limit: "3" });
+    expect(first.ids).toEqual([4, 3, 2]);
+    expect(await get({ includeSpam: true, limit: "3", cursor: first.next! })).toEqual({ ids: [1, 0], next: null });
+    expect((await get({ includeSpam: true, since: at(3) })).ids).toEqual([4, 3]);
+    expect((await get({ since: at(2), until: at(3) })).ids).toEqual([2]);
+    expect((await get({ formId: FORM_A, includeSpam: true, q: "hello", until: at(3) })).ids).toEqual([3, 2, 1, 0]);
   });
   it("filters by form and refuses other tenants' forms with 404 (T55)", async () => {
     const { call, key, sub } = setup();

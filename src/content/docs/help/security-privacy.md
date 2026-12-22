@@ -51,7 +51,7 @@ On the Free plan, submissions are kept for 30 days and spam for 7 days. Paid pla
 
 <figure class="wff-figure"><img src="/images/docs/help/security-privacy/form-submission-data-lifecycle-1600.webp" srcset="/images/docs/help/security-privacy/form-submission-data-lifecycle-800.webp 800w, /images/docs/help/security-privacy/form-submission-data-lifecycle-1600.webp 1600w" sizes="(min-width: 768px) 720px, 100vw" alt="Form data lifecycle: a submission is submitted, stored, emailed, then deleted after 30 days on the Free plan" width="1600" height="900" loading="lazy" decoding="async"><figcaption>A Free plan submission from arrival to deletion: stored, emailed, then deleted after 30 days.</figcaption></figure>
 
-Expired submissions are removed by a job that runs every five minutes, in batches, so a submission disappears shortly after its period ends. Deleting a submission or a form in the dashboard removes it permanently.
+Expired submissions are removed by a job that runs every five minutes, in batches, so a submission disappears shortly after its period ends. Deleting a submission in the dashboard removes it permanently. A deleted form can be restored for 30 days, then the form and its submissions are removed permanently.
 
 Some copies live for a short time outside the main table:
 

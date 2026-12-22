@@ -2,15 +2,15 @@ import type { AttachmentInfo } from "../app/types";
 import { safeFilename } from "../app/validation";
 import { isDev, type Env, type PendingSubmission } from "../env";
 import { newId } from "../ids";
-import { DOWNLOAD_TTL_MS, signDownload, UPLOAD_ID_RE, type DownloadPurpose } from "./sign";
+import { DOWNLOAD_TTL_MS, r2KeyFor, signDownload, UPLOAD_ID_RE, type DownloadPurpose } from "./sign";
 import { isUnscannedMime, sniff, sniffMessage } from "./sniff";
 import {
+  ACCEPTED_TTL_MS,
   countUploadBytesStmt,
   monthlyUploadBytes,
   ownerUploadLimits,
   putObject,
   sha256HexBytes,
-  UNATTACHED_TTL_MS,
   uploadsUsable,
 } from "./storage";
 
@@ -109,22 +109,34 @@ export async function resolveSubmissionUploads(
     usedAttachmentField: !!attachmentIds,
     uploadIds: [...checked.map((f) => f.id), ...earlier.map((r) => r.id)],
     store: async () => {
-      if (checked.length === 0) return;
       const rows: D1PreparedStatement[] = [];
+      // Files uploaded earlier have waited part of their hour already: give the queue a full window to attach them.
+      if (earlier.length) {
+        rows.push(
+          env.DB.prepare(`UPDATE uploads SET expires_at = ?2 WHERE id IN (SELECT value FROM json_each(?1)) AND status = 'uploaded' AND expires_at > ?3`).bind(
+            JSON.stringify(earlier.map((r) => r.id)),
+            now + ACCEPTED_TTL_MS,
+            now, // one that ran out is the cron's: its file may be gone already
+          ),
+        );
+      }
       for (const f of checked) {
-        const key = await putObject(env, form.formId, f.id, f.bytes, f.mime);
         rows.push(
           env.DB.prepare(
             `INSERT INTO uploads (id, form_id, owner_id, r2_key, filename, field_name, content_type, sniffed_type, sha256,
                                   size_bytes, upload_token_hash, status, created_at, expires_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'direct', 'uploaded', ?11, ?12)`,
           ).bind(
-            f.id, form.formId, form.ownerId, key, f.name, f.fieldName.slice(0, 200) || null, (f.type || "").slice(0, 200) || null,
-            f.mime, await sha256HexBytes(f.bytes), f.bytes.byteLength, now, now + UNATTACHED_TTL_MS,
+            f.id, form.formId, form.ownerId, r2KeyFor(form.formId, f.id), f.name, f.fieldName.slice(0, 200) || null, (f.type || "").slice(0, 200) || null,
+            f.mime, await sha256HexBytes(f.bytes), f.bytes.byteLength, now, now + ACCEPTED_TTL_MS,
           ),
         );
       }
-      await env.DB.batch([...rows, countUploadBytesStmt(env, form.ownerId, directBytes, now)]);
+      if (rows.length === 0) return;
+      if (checked.length) rows.push(countUploadBytesStmt(env, form.ownerId, directBytes, now));
+      // Rows first: an object without a row would never be found again, a row without an object is cleaned up.
+      await env.DB.batch(rows);
+      await Promise.all(checked.map((f) => putObject(env, form.formId, f.id, f.bytes, f.mime)));
     },
   };
 }
@@ -159,8 +171,8 @@ export async function purgeExpiredUploads(env: Env, now = Date.now()): Promise<{
     if (results.length === 0) break;
     // Objects first: a crash in between only leaves rows, which the next run retries (deleting a missing key is fine).
     await deleteObjects(env, results.map((r) => r.r2_key));
-    await env.DB.prepare(`DELETE FROM uploads WHERE id IN (SELECT value FROM json_each(?1))`)
-      .bind(JSON.stringify(results.map((r) => r.id)))
+    await env.DB.prepare(`DELETE FROM uploads WHERE id IN (SELECT value FROM json_each(?1)) AND expires_at <= ?2`)
+      .bind(JSON.stringify(results.map((r) => r.id)), now)
       .run();
     deleted += results.length;
     if (results.length < PURGE_BATCH) break;

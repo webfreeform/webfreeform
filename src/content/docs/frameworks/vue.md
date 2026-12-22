@@ -232,7 +232,7 @@ Changing a variable needs a new build. After the first deploy, add the domain to
 - **CORS error.** The endpoint accepts `POST` from any origin. Check the URL and remove `credentials: "include"` if you added it; the API uses no cookies.
 - **`Missing access_key`.** `import.meta.env.VITE_WFF_ACCESS_KEY` is empty: the prefix is wrong, the dev server wasn't restarted after editing `.env`, or the host has no variable for the build.
 - **Works locally, `403` live.** The live domain isn't in allowed domains yet.
-- **`429 Too many requests`.** One IP sent more than 20 submissions in a minute and is blocked for an hour, or the form got more than 60 in a minute. The Free plan's 500 submissions a month gives a `429` with a different message.
+- **`429 Too many requests`.** One IP sent more than 20 submissions in a minute (and is blocked for an hour if it keeps going), or the form got more than 120 in a minute. The Free plan's 500 submissions a month gives a `429` with a different message.
 - **Two emails per message.** The button wasn't disabled. The `status === "sending"` guard prevents it.
 - **Success, but nothing arrives.** Check the honeypot value, then the spam view in your dashboard.
 

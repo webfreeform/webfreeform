@@ -1,3 +1,4 @@
+import { stopRenewalsForDeletion } from "./billing";
 import type { Env } from "./env";
 import { deleteObjects } from "./uploads";
 import { sha256Hex } from "./ids";
@@ -167,6 +168,8 @@ async function purgeForm(env: Env, form: string, batch: number, budget: { rows: 
 async function purgeUser(env: Env, user: { id: string; email: string }, cutoff: number) {
   const left = await env.DB.prepare(`SELECT 1 AS x FROM forms WHERE owner_id = ?1 LIMIT 1`).bind(user.id).first();
   if (left) return false;
+  // The purge deletes our record of the subscription, so it waits until nothing will charge this person again.
+  if (!(await stopRenewalsForDeletion(env, user.id))) return false;
   const addresses = `SELECT id FROM recipient_addresses WHERE owner_id = ?1`;
   const out = await env.DB.batch([
     // Strays: submissions and uploads always sit under one of the owner's forms, so these are normally no-ops.

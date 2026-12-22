@@ -1,7 +1,8 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { api, errorMessage, type BulkEmailFormsResult, type EmailFormUsage } from "../../lib/api";
+import { qk } from "../../lib/queries";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -31,30 +32,17 @@ function lockOf(f: EmailFormUsage, limit: number): string | null {
  * request. Full forms and forms where this is the only recipient are shown but locked, with the reason.
  */
 export function EmailFormsPanel({ id, email, onDone }: { id: string; email: string; onDone: (changed: boolean) => void }) {
-  const q = useQuery({ queryKey: ["email-forms", id], queryFn: () => api.emails.forms(id) });
-  const [picked, setPicked] = useState<Set<string> | null>(null);
+  const q = useQuery({ queryKey: qk.emailForms(id), queryFn: () => api.emails.forms(id) });
+  /** Only the boxes someone changed; the rest follow what is saved. */
+  const [changed, setChanged] = useState<Record<string, boolean>>({});
   const forms = q.data?.forms;
   const limit = q.data?.recipientsPerForm ?? 1;
-  useEffect(() => {
-    if (forms && !picked) setPicked(new Set(forms.filter((f) => f.linked).map((f) => f.id)));
-  }, [forms, picked]);
-
-  const { add, remove, editable } = useMemo(() => {
-    const list = forms ?? [];
-    const sel = picked ?? new Set<string>();
-    return {
-      add: list.filter((f) => !f.linked && sel.has(f.id)).map((f) => f.id),
-      remove: list.filter((f) => f.linked && !sel.has(f.id)).map((f) => f.id),
-      editable: list.filter((f) => !lockOf(f, limit)),
-    };
-  }, [forms, picked, limit]);
-
-  const allOn = editable.length > 0 && editable.every((f) => picked?.has(f.id));
-  const someOn = editable.some((f) => picked?.has(f.id));
-  const allRef = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (allRef.current) allRef.current.indeterminate = someOn && !allOn;
-  }, [someOn, allOn]);
+  const isOn = (f: EmailFormUsage) => changed[f.id] ?? f.linked;
+  const add = (forms ?? []).filter((f) => !f.linked && isOn(f)).map((f) => f.id);
+  const remove = (forms ?? []).filter((f) => f.linked && !isOn(f)).map((f) => f.id);
+  const editable = (forms ?? []).filter((f) => !lockOf(f, limit));
+  const allOn = editable.length > 0 && editable.every(isOn);
+  const someOn = editable.some(isOn);
 
   const save = useMutation({
     mutationFn: () => api.emails.setForms(id, { add, remove }),
@@ -78,19 +66,7 @@ export function EmailFormsPanel({ id, email, onDone }: { id: string; email: stri
     onError: (e) => toast.error(errorMessage(e)),
   });
 
-  const toggle = (fid: string, on: boolean) =>
-    setPicked((p) => {
-      const n = new Set(p);
-      if (on) n.add(fid);
-      else n.delete(fid);
-      return n;
-    });
-  const toggleAll = (on: boolean) =>
-    setPicked((p) => {
-      const n = new Set(p);
-      for (const f of editable) on ? n.add(f.id) : n.delete(f.id);
-      return n;
-    });
+  const setAll = (list: EmailFormUsage[], on: boolean) => setChanged((c) => ({ ...c, ...Object.fromEntries(list.map((f) => [f.id, on])) }));
 
   const changes = add.length + remove.length;
   const summary =
@@ -115,13 +91,13 @@ export function EmailFormsPanel({ id, email, onDone }: { id: string; email: stri
       }}
     >
       <p className="text-[13px]/5 text-mist">
-        <span className="font-[590] text-paper">Choose forms.</span> Ticked forms send their submissions to this email. Your plan allows{" "}
-        {plural(limit, "recipient")} per form.
+        <span className="font-[590] text-paper">Choose forms.</span> Ticked forms send their submissions to this email.
+        {q.data ? ` Your plan allows ${plural(limit, "recipient")} per form.` : null}
       </p>
 
       {q.isError ? (
         <p className="mt-3 text-[13px]/5 text-soft-red">{errorMessage(q.error)}</p>
-      ) : !forms || !picked ? (
+      ) : !forms ? (
         <ul className="mt-3 divide-y divide-white/[0.06] overflow-hidden rounded-[8px] shadow-card" aria-busy="true">
           {[0, 1, 2].map((i) => (
             <li key={i} className={ROW}>
@@ -136,15 +112,17 @@ export function EmailFormsPanel({ id, email, onDone }: { id: string; email: stri
         <div className="mt-3 overflow-hidden rounded-[8px] shadow-card">
           <label className={cn(ROW, "cursor-pointer border-b border-white/[0.06] bg-white/[0.02] font-[510] text-bone hover:bg-white/[0.04]")}>
             <Checkbox
-              ref={allRef}
+              ref={(el) => {
+                if (el) el.indeterminate = someOn && !allOn;
+              }}
               className="shrink-0"
               checked={allOn}
               disabled={editable.length === 0 || save.isPending}
-              onChange={(ev) => toggleAll(ev.target.checked)}
+              onChange={(ev) => setAll(editable, ev.target.checked)}
             />
             <span className="flex-1">Select all</span>
             <span className="text-[12.5px] font-normal tabular-nums text-fog">
-              {picked.size} of {forms.length}
+              {forms.filter(isOn).length} of {forms.length}
             </span>
           </label>
           <ul className="max-h-[min(55vh,420px)] divide-y divide-white/[0.06] overflow-y-auto overscroll-contain">
@@ -152,7 +130,7 @@ export function EmailFormsPanel({ id, email, onDone }: { id: string; email: stri
               const lock = lockOf(f, limit);
               const cid = `ef-${id}-${f.id}`;
               const site = host(f.website);
-              const note = lock ?? (f.unsubscribed ? "Unsubscribed" : f.linked && f.delivery !== "to" ? f.delivery?.toUpperCase() : null);
+              const note = lock ?? (f.linked && f.delivery !== "to" ? f.delivery?.toUpperCase() : null);
               return (
                 <li key={f.id}>
                   <label
@@ -166,9 +144,9 @@ export function EmailFormsPanel({ id, email, onDone }: { id: string; email: stri
                     <Checkbox
                       id={cid}
                       className="shrink-0"
-                      checked={picked.has(f.id)}
+                      checked={isOn(f)}
                       disabled={!!lock || save.isPending}
-                      onChange={(ev) => toggle(f.id, ev.target.checked)}
+                      onChange={(ev) => setAll([f], ev.target.checked)}
                     />
                     <span className="min-w-0 flex-1 truncate" dir="auto" title={f.name}>
                       <span className={lock ? "text-ash" : "text-bone"}>{f.name}</span>

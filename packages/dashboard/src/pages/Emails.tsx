@@ -15,7 +15,7 @@ import { Field } from "../components/ui/label";
 import { api, errorMessage } from "../lib/api";
 import { qk, useEmails, useMe } from "../lib/queries";
 import { siteUrl } from "../lib/site";
-import { cn, fmtRelative } from "../lib/utils";
+import { cn, count, fmtRelative } from "../lib/utils";
 
 const RESEND_GAP_MS = 10 * 60_000;
 
@@ -25,8 +25,8 @@ export default function EmailsPage() {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [addr, setAddr] = useState("");
-  const [removingId, setRemovingId] = useState<string | null>(null);
-  const [formsId, setFormsId] = useState<string | null>(null);
+  /** The one panel that can be open inside a row. */
+  const [panel, setPanel] = useState<{ id: string; kind: "forms" | "remove" } | null>(null);
   const addBtn = useRef<HTMLButtonElement>(null);
   const closeAdd = () => {
     setOpen(false);
@@ -60,8 +60,8 @@ export default function EmailsPage() {
   });
   const remove = useMutation({
     mutationFn: (id: string) => api.emails.remove(id),
-    onSuccess: () => {
-      setRemovingId(null);
+    onSuccess: (_res, id) => {
+      setPanel((p) => (p?.id === id ? null : p)); // another row's panel may be open by now
       toast.success("Email removed from your account and its forms");
       refresh();
     },
@@ -154,6 +154,7 @@ export default function EmailsPage() {
         ) : list ? (
           <EdgeList label="Linked emails">
             {list.map((e) => {
+              const openPanel = panel?.id === e.id ? panel.kind : null;
               const canResend = e.status !== "verified" && (!e.verificationSentAt || Date.now() - e.verificationSentAt > RESEND_GAP_MS);
               return (
                 <EdgeRow key={e.id} twoLine className="hover:bg-transparent active:bg-transparent">
@@ -173,34 +174,34 @@ export default function EmailsPage() {
                         ? `Confirmation sent ${fmtRelative(e.verificationSentAt)}. The link lasts 24 hours.${canResend ? "" : " You can resend it after 10 minutes."}`
                         : e.status === "verified" && e.formCount === 0
                           ? "Not used by any form yet. Use Choose forms to add it to several at once."
-                          : `Used by ${e.formCount} form${e.formCount === 1 ? "" : "s"}`}
+                          : `Used by ${count(e.formCount, "form")}${e.status === "verified" ? "" : ". It gets nothing until someone confirms it again: use Resend."}`}
                     </p>
                     {e.status === "pending" && <SpamHint who="them" className="mt-3" />}
-                    {formsId === e.id && (
+                    {openPanel === "forms" && (
                       <EmailFormsPanel
                         id={e.id}
                         email={e.email}
                         onDone={(changed) => {
-                          setFormsId(null);
+                          setPanel(null);
                           if (changed) refresh();
                           requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(`[data-forms="${e.id}"]`)?.focus());
                         }}
                       />
                     )}
-                    {removingId === e.id && (
+                    {openPanel === "remove" && (
                       <RemoveConfirm
                         email={e.email}
                         formCount={e.formCount}
                         pending={remove.isPending}
                         onConfirm={() => remove.mutate(e.id)}
                         onCancel={() => {
-                          setRemovingId(null);
+                          setPanel(null);
                           requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(`[data-remove="${e.id}"]`)?.focus());
                         }}
                       />
                     )}
                   </div>
-                  {removingId === e.id || formsId === e.id ? null : (
+                  {openPanel ? null : (
                     <div className="icon-line gap-1">
                       {e.status === "verified" && (
                         <Button
@@ -208,10 +209,7 @@ export default function EmailsPage() {
                           variant="secondary"
                           data-forms={e.id}
                           aria-label={`Choose forms for ${e.email}`}
-                          onClick={() => {
-                            setRemovingId(null);
-                            setFormsId(e.id);
-                          }}
+                          onClick={() => setPanel({ id: e.id, kind: "forms" })}
                         >
                           <ListChecks aria-hidden="true" /> <span className="max-sm:sr-only">Choose forms</span>
                         </Button>
@@ -227,10 +225,7 @@ export default function EmailsPage() {
                         className="-mr-2"
                         aria-label={`Remove ${e.email}`}
                         data-remove={e.id}
-                        onClick={() => {
-                          setFormsId(null);
-                          setRemovingId(e.id);
-                        }}
+                        onClick={() => setPanel({ id: e.id, kind: "remove" })}
                       >
                         <Trash2 aria-hidden="true" />
                       </Button>

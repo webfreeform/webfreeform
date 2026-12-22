@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { AlertCircle, PlugZap } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, Navigate, useLocation, useSearchParams } from "react-router";
 import { AuthLayout } from "../components/app/AuthLayout";
 import { SCOPE_HELP, SCOPE_LABEL } from "../components/apikeys/labels";
@@ -49,21 +49,14 @@ export default function Connect() {
   const signedIn = !!session.data;
   const req = useQuery({ queryKey: ["oauthRequest", handle], queryFn: () => api.oauth.request(handle), enabled: signedIn && !!handle, retry: false, staleTime: Infinity });
   const info = req.data?.request;
-  const [scopes, setScopes] = useState<ApiScope[] | null>(null);
-  const [leaving, setLeaving] = useState<"allowed" | "cancelled" | null>(null);
+  const [ticked, setTicked] = useState<ApiScope[] | null>(null);
+  // Reading is preselected as asked. Writing is always opt-in, even when the app asks for it (most MCP clients
+  // ask for every scope the server lists): forms:write can add a webhook that receives every submission.
+  const scopes = ticked ?? SCOPE_ORDER.filter((s) => !OPT_IN.has(s) && info?.requestedScopes.includes(s) && info.availableScopes.includes(s));
 
-  useEffect(() => {
-    // Reading is preselected as asked. Writing is always opt-in, even when the app asks for it (most MCP clients
-    // ask for every scope the server lists): forms:write can add a webhook that receives every submission.
-    if (info && scopes === null) setScopes(SCOPE_ORDER.filter((s) => !OPT_IN.has(s) && info.requestedScopes.includes(s) && info.availableScopes.includes(s)));
-  }, [info, scopes]);
-
-  const go = (to: string, how: "allowed" | "cancelled") => {
-    setLeaving(how);
-    window.location.assign(to);
-  };
-  const allow = useMutation({ mutationFn: () => api.oauth.approve(handle, scopes ?? ["submissions:read"]), onSuccess: (r) => go(r.redirectTo, "allowed") });
-  const cancel = useMutation({ mutationFn: () => api.oauth.deny(handle), onSuccess: (r) => go(r.redirectTo, "cancelled") });
+  const go = (r: { redirectTo: string }) => window.location.assign(r.redirectTo);
+  const allow = useMutation({ mutationFn: () => api.oauth.approve(handle, scopes), onSuccess: go });
+  const cancel = useMutation({ mutationFn: () => api.oauth.deny(handle), onSuccess: go });
 
   if (session.isPending) {
     return (
@@ -74,10 +67,10 @@ export default function Connect() {
   }
   if (!signedIn) return <Navigate to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} replace />;
 
-  if (leaving) {
+  if (allow.isSuccess || cancel.isSuccess) {
     return (
       <AuthLayout>
-        <h1 className="text-xl font-[590] tracking-[-0.012em] text-paper">{leaving === "allowed" ? "Access allowed" : "Request cancelled"}</h1>
+        <h1 className="text-xl font-[590] tracking-[-0.012em] text-paper">{allow.isSuccess ? "Access allowed" : "Request cancelled"}</h1>
         <p className="mt-2 text-sm text-fog">Returning you to the app. If nothing happens, you can close this window.</p>
       </AuthLayout>
     );
@@ -96,7 +89,7 @@ export default function Connect() {
       </AuthLayout>
     );
   }
-  if (!info || scopes === null) {
+  if (!info) {
     return (
       <AuthLayout>
         <Loading />
@@ -171,7 +164,7 @@ export default function Connect() {
                     checked={always || scopes.includes(s)}
                     disabled={always}
                     aria-describedby={`${id}-desc`}
-                    onChange={(e) => setScopes((cur) => (e.target.checked ? [...(cur ?? []), s] : (cur ?? []).filter((x) => x !== s)))}
+                    onChange={(e) => setTicked(e.target.checked ? [...scopes, s] : scopes.filter((x) => x !== s))}
                   />
                   <span className="min-w-0">
                     <span className="block text-sm/5 font-[510] text-mist">

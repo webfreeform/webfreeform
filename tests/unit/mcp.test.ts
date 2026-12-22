@@ -8,6 +8,7 @@ import { TOOLS } from "../../src/server/mcp/tools";
 import { hourKey } from "../../src/server/v1/auth";
 import { openApiSpec } from "../../src/server/v1/openapi";
 import { v1Routes } from "../../src/server/v1/routes";
+import { idAt } from "../../src/server/ids";
 import { createD1, createKv, seedOwner } from "./helpers/d1";
 
 const FORM_A = "frm_01JAAAAAAAAAAAAAAAAAAAAAAA";
@@ -189,8 +190,10 @@ describe("MCP tools", () => {
   });
   it("list_submissions pages, filters by date and leaves spam out unless asked", async () => {
     const { call, key, sub } = setup();
-    for (let i = 1; i <= 3; i++) sub(sid(i), FORM_A, "usr_a", { createdAt: Date.UTC(2026, 11, i) });
-    sub(sid(4), FORM_A, "usr_a", { spam: true, createdAt: Date.UTC(2026, 11, 4) });
+    const day = (d: number) => Date.UTC(2026, 11, d);
+    const sid = (d: number) => `${idAt("sub", day(d))}${"0".repeat(16)}`; // real ids carry their time
+    for (let i = 1; i <= 3; i++) sub(sid(i), FORM_A, "usr_a", { createdAt: day(i) });
+    sub(sid(4), FORM_A, "usr_a", { spam: true, createdAt: day(4) });
     sub(sid(5), FORM_A2);
     const k = await key();
     const p1 = (await call(k, "list_submissions", { form_id: FORM_A, limit: 2 })).structuredContent;

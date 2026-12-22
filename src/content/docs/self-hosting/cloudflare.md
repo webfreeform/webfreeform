@@ -45,7 +45,7 @@ The same Worker also runs a queue consumer, which stores submissions and sends o
 | `CACHE` | Workers KV | Short-lived cache of form settings, IP blocks and monthly-limit flags. |
 | `JOBS` | Queues | Storing submissions and sending emails in the background, with a dead-letter queue. |
 | `EMAIL` | Email Sending | Notification and sign-in emails. |
-| `RL_SUBMIT_IP`, `RL_SUBMIT_KEY` | Rate Limiting | 20 submissions a minute per IP and 60 per access key. |
+| `RL_SUBMIT_IP`, `RL_SUBMIT_KEY` | Rate Limiting | 20 submissions a minute per IP and 120 per access key. |
 
 ### Why Cloudflare D1
 

@@ -24,6 +24,7 @@ import {
 } from "../../src/server/notifications/digest";
 import { matchesCondition, routeSubmission, type RoutingRecipient } from "../../src/server/notifications/rules";
 import type { RecipientCondition } from "../../src/server/app/types";
+import { idAt } from "../../src/server/ids";
 import { createD1, createKv, seedOwner } from "./helpers/d1";
 
 // ------------------------------------------------------------------------------------------------ helpers
@@ -253,7 +254,9 @@ const DAY = 24 * HOUR;
 /** 13 Dec 2026, 08:02 UTC. */
 const NOW = Date.UTC(2026, 11, 13, 8, 2);
 
-function insertSub(db: Db, form: string, owner: string, id: string, createdAt: number, fields: Record<string, string>, spam = false) {
+/** Stores a submission under a real, time-ordered id (the digest window is an id range) and returns that id. */
+function insertSub(db: Db, form: string, owner: string, name: string, createdAt: number, fields: Record<string, string>, spam = false) {
+  const id = idAt("sub", createdAt) + name.replace(/^sub_/, "").toUpperCase().padStart(16, "0");
   db.prepare(`INSERT INTO submissions (id, form_id, owner_id, created_at, is_spam, fields) VALUES (?, ?, ?, ?, ?, ?)`).run(
     id,
     form,
@@ -262,6 +265,7 @@ function insertSub(db: Db, form: string, owner: string, id: string, createdAt: n
     spam ? 1 : 0,
     JSON.stringify(fields),
   );
+  return id;
 }
 
 function digestSetup() {
@@ -295,7 +299,7 @@ describe("daily digest", () => {
 
   it("schedules one digest per recipient per day and sends it once", async () => {
     const t = digestSetup();
-    insertSub(t.db, t.form, t.user, "sub_a", NOW - 2 * HOUR, { name: "Ada", email: "ada@x.test", message: "Hi <b>there</b>" });
+    const ada = insertSub(t.db, t.form, t.user, "sub_a", NOW - 2 * HOUR, { name: "Ada", email: "ada@x.test", message: "Hi <b>there</b>" });
     insertSub(t.db, t.form, t.user, "sub_b", NOW - 3 * HOUR, { name: "Bo" });
     insertSub(t.db, t.form, t.user, "sub_spam", NOW - 3 * HOUR, { name: "Spam" }, true);
     insertSub(t.db, t.form, t.user, "sub_old", NOW - 30 * HOUR, { name: "Old" });
@@ -320,7 +324,7 @@ describe("daily digest", () => {
     expect(m.text_body).not.toContain("Old");
     expect(m.text_body).not.toContain("After the hour");
     expect(m.html_body).toContain("Hi &lt;b&gt;there&lt;/b&gt;");
-    expect(m.html_body).toContain(`https://app.example.test/forms/${t.form}/submissions?s=sub_a`);
+    expect(m.html_body).toContain(`https://app.example.test/forms/${t.form}/submissions?s=${ada}`);
     expect(m.html_body).toContain("verified recipient");
     expect(m.html_body).toContain("https://api.example.test/u/adr_daily.");
     expect(JSON.parse(m.headers)["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
@@ -366,9 +370,9 @@ describe("daily digest", () => {
 
   it("leaves out submissions the recipient already got instantly", async () => {
     const t = digestSetup();
-    insertSub(t.db, t.form, t.user, "sub_1", NOW - HOUR, { name: "Instant" });
+    const instant = insertSub(t.db, t.form, t.user, "sub_1", NOW - HOUR, { name: "Instant" });
     insertSub(t.db, t.form, t.user, "sub_2", NOW - HOUR, { name: "Digest" });
-    t.db.prepare(`INSERT INTO notification_sends (submission_id, address_id, claimed_at, sent_at) VALUES ('sub_1', 'adr_daily', 1, 1)`).run();
+    t.db.prepare(`INSERT INTO notification_sends (submission_id, address_id, claimed_at, sent_at) VALUES (?, 'adr_daily', 1, 1)`).run(instant);
     await scheduleDigests(t.env, NOW);
     await run(t.env, digestJobs(t));
     const m = outbox(t.db)[0]!;

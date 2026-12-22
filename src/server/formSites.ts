@@ -1,7 +1,7 @@
 import type { Env } from "./env";
 import { AppError } from "./app/errors";
 import type { AdminUser, FormSite, FormSiteKind, FormSitesData, SiteRefusal } from "./app/types";
-import { invalidateForm } from "./app/forms";
+import { invalidateForm, MAX_ALLOWED_DOMAINS, normDomains } from "./app/forms";
 import { hostMatches, hostOf, isLocalHost, parseAllowedDomains } from "./origin";
 import { DAY_MS } from "./retention";
 
@@ -17,7 +17,6 @@ export const MAX_SITES = 50;
 export const MAX_REFUSED_SITES = 20;
 /** How long a second website on a form counts as new, unless the owner says it's theirs. */
 export const NEW_SITE_DAYS = 14;
-const MAX_ALLOWED_DOMAINS = 20; // same limit as Settings (app/forms.ts normDomains)
 
 /** Host of a header value, or null when it isn't an http(s) address or is too long to be a host name. */
 export function siteHost(value: string | null | undefined): string | null {
@@ -36,28 +35,30 @@ const trim = (env: Env, formId: string, refused: boolean) =>
 export async function recordSiteMessage(env: Env, s: { formId: string; ownerId: string; siteUrl: string | null; createdAt: number }) {
   const host = siteHost(s.siteUrl);
   if (!host) return;
-  await env.DB.batch([
-    env.DB.prepare(
-      `INSERT INTO form_sites (form_id, host, owner_id, messages, first_at, last_at, last_message_at) VALUES (?1, ?2, ?3, 1, ?4, ?4, ?4)
-       ON CONFLICT(form_id, host) DO UPDATE SET messages = messages + 1, last_at = MAX(last_at, excluded.last_at),
-              last_message_at = MAX(COALESCE(last_message_at, 0), excluded.last_message_at)`,
-    ).bind(s.formId, host, s.ownerId, s.createdAt),
-    trim(env, s.formId, false),
-  ]);
+  const row = await env.DB.prepare(
+    `INSERT INTO form_sites (form_id, host, owner_id, messages, first_at, last_at, last_message_at) VALUES (?1, ?2, ?3, 1, ?4, ?4, ?4)
+     ON CONFLICT(form_id, host) DO UPDATE SET messages = messages + 1, last_at = MAX(last_at, excluded.last_at),
+            last_message_at = MAX(COALESCE(last_message_at, 0), excluded.last_message_at)
+     RETURNING messages`,
+  )
+    .bind(s.formId, host, s.ownerId, s.createdAt)
+    .first<{ messages: number }>();
+  if (row?.messages === 1) await trim(env, s.formId, false).run(); // only a new site can push the list over the cap
 }
 
 /** A submission /submit refused. Called after the response (waitUntil), so it never slows the visitor down. */
 export async function recordSiteRefusal(env: Env, form: { formId: string; ownerId: string }, origin: string | null, reason: SiteRefusal, now = Date.now()) {
   const host = siteHost(origin);
   if (!host) return;
-  await env.DB.batch([
-    env.DB.prepare(
-      `INSERT INTO form_sites (form_id, host, owner_id, turned_away, first_at, last_at, last_refusal, last_refusal_at) VALUES (?1, ?2, ?3, 1, ?4, ?4, ?5, ?4)
-       ON CONFLICT(form_id, host) DO UPDATE SET turned_away = turned_away + 1, last_at = MAX(last_at, excluded.last_at),
-              last_refusal = excluded.last_refusal, last_refusal_at = excluded.last_refusal_at`,
-    ).bind(form.formId, host, form.ownerId, now, reason),
-    trim(env, form.formId, true),
-  ]);
+  const row = await env.DB.prepare(
+    `INSERT INTO form_sites (form_id, host, owner_id, turned_away, first_at, last_at, last_refusal, last_refusal_at) VALUES (?1, ?2, ?3, 1, ?4, ?4, ?5, ?4)
+     ON CONFLICT(form_id, host) DO UPDATE SET turned_away = turned_away + 1, last_at = MAX(last_at, excluded.last_at),
+            last_refusal = excluded.last_refusal, last_refusal_at = excluded.last_refusal_at
+     RETURNING messages, turned_away`,
+  )
+    .bind(form.formId, host, form.ownerId, now, reason)
+    .first<{ messages: number; turned_away: number }>();
+  if (row?.turned_away === 1 && row.messages === 0) await trim(env, form.formId, true).run();
 }
 
 /** Private and link-local addresses, and the names people use for them: a developer's own machine or network. */
@@ -152,6 +153,7 @@ export async function allowSite(env: Env, ownerId: string, formId: string, host:
   if (!row) throw new AppError(404, "That site is no longer in the list.");
   if (!allowed.some((p) => hostMatches(host, p))) {
     if (allowed.length >= MAX_ALLOWED_DOMAINS) throw new AppError(400, `A form can have at most ${MAX_ALLOWED_DOMAINS} allowed domains. Remove one in Settings first.`);
+    normDomains([host]); // a name Settings would refuse ("intranet") must not get in here: the next save there would fail
     // The old value in the WHERE: a change saved in Settings meanwhile is never overwritten.
     const r = await env.DB.prepare(`UPDATE forms SET allowed_domains = ?3, updated_at = ?4 WHERE id = ?1 AND owner_id = ?2 AND allowed_domains = ?5`)
       .bind(formId, ownerId, JSON.stringify([...allowed, host]), now, form.allowed_domains)
@@ -167,17 +169,19 @@ const ADMIN_USERS = 200;
 /** Site admin only (users.role = 'admin'): who signed up, and whether their forms are live on a website. */
 export async function adminUsers(env: Env): Promise<{ users: AdminUser[]; total: number }> {
   const dashboard = hostOf(env.APP_ORIGIN);
+  const shown = `(SELECT id FROM users WHERE deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT ?1)`;
   const [users, forms, sites, total] = await env.DB.batch<Record<string, unknown>>([
     env.DB.prepare(`SELECT id, name, email, plan, created_at FROM users WHERE deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT ?1`).bind(ADMIN_USERS),
     env.DB.prepare(
       `SELECT owner_id, COUNT(*) AS forms, SUM(submission_count) AS messages, MAX(last_submission_at) AS last_at
-         FROM forms WHERE deleted_at IS NULL GROUP BY owner_id`,
-    ),
+         FROM forms WHERE deleted_at IS NULL AND owner_id IN ${shown} GROUP BY owner_id`,
+    ).bind(ADMIN_USERS),
     env.DB.prepare(
       `SELECT s.owner_id, s.host, SUM(s.messages) AS messages, SUM(s.turned_away) AS turned_away
          FROM form_sites s JOIN forms f ON f.id = s.form_id AND f.deleted_at IS NULL
+        WHERE s.owner_id IN ${shown}
         GROUP BY s.owner_id, s.host ORDER BY messages DESC, s.host`,
-    ),
+    ).bind(ADMIN_USERS),
     env.DB.prepare(`SELECT COUNT(*) AS n FROM users WHERE deleted_at IS NULL`),
   ]);
   const formsOf = new Map(forms.results.map((f) => [String(f.owner_id), f]));

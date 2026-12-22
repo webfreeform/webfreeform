@@ -146,7 +146,7 @@ SvelteKit's `use:enhance` is built for SvelteKit's own form actions. It posts to
 Posting from a `+page.server.ts` action to WebfreeForm is also a poor fit:
 
 - Server requests carry no `Origin`, so a form with allowed domains rejects them with `403` unless you turn on **Allow server-side posts**.
-- Every visitor would share your server's IP. The per-IP limit is 20 submissions a minute, and tripping it blocks that IP for an hour.
+- Every visitor would share your server's IP. The per-IP limit is 20 submissions a minute, and going over it repeatedly blocks that IP for an hour.
 - A site built with `adapter-static` has no server to run the action.
 
 For server-to-server use, the [Submissions API](/docs/reference/submissions-api) can create submissions with a secret API key.
@@ -200,7 +200,7 @@ With `$env/static/public`, a changed variable needs a new build. After the first
 - **CORS error.** The endpoint allows `POST` from any origin. Check the URL and remove any `credentials: "include"`.
 - **`fetch` returns HTML.** The `Accept: application/json` header is missing.
 - **The no-JavaScript post ends on the wrong thank-you page.** `PUBLIC_SITE_URL` doesn't match the live host.
-- **`429 Too many requests`.** One IP sent more than 20 submissions in a minute and is blocked for an hour, or the form got more than 60 in a minute. Over the Free plan's 500 submissions a month the `429` has a different message. See [pricing](/pricing).
+- **`429 Too many requests`.** One IP sent more than 20 submissions in a minute (and is blocked for an hour if it keeps going), or the form got more than 120 in a minute. Over the Free plan's 500 submissions a month the `429` has a different message. See [pricing](/pricing).
 - **Two emails for one message.** The button wasn't disabled while sending; the `sending` guard prevents it.
 
 ## FAQ

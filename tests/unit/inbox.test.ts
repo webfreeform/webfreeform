@@ -5,11 +5,11 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { exportJson } from "../../src/server/app/csv";
-import { getInsights, idAtTime } from "../../src/server/app/inbox";
+import { getInsights } from "../../src/server/app/inbox";
 import { listSubmissions } from "../../src/server/app/submissions";
 import { handleQueue } from "../../src/server/consumer";
 import type { Env, Job } from "../../src/server/env";
-import { newId } from "../../src/server/ids";
+import { idAt, newId } from "../../src/server/ids";
 import { RESERVED } from "../../src/server/parse";
 import { sourceMetaFrom } from "../../src/server/source";
 import { handleSubmit } from "../../src/server/submit";
@@ -119,6 +119,19 @@ describe("star, archive and read", () => {
     expect(foreign.status).toBe(404);
   });
 
+  it("bulk actions take the full 100 rows: flags, spam, export and delete", async () => {
+    const { db, add, call } = setup();
+    const all = Array.from({ length: 100 }, () => add());
+    const path = "/api/app/forms/frm_owner/submissions";
+    expect((await call("usr_owner", "POST", `${path}/flags`, { ids: all, starred: true })).json).toMatchObject({ ok: true, changed: 100 });
+    expect((await call("usr_owner", "POST", `${path}/mark-spam`, { ids: all, spam: true })).json).toMatchObject({ ok: true, changed: 100 });
+    const csv = await call("usr_owner", "GET", `/api/app/forms/frm_owner/export.csv?view=spam&ids=${all.join(",")}`);
+    expect(csv.status).toBe(200);
+    expect(csv.text.trim().split("\n")).toHaveLength(101);
+    expect((await call("usr_owner", "POST", `${path}/delete`, { ids: all })).json).toMatchObject({ ok: true, deleted: 100 });
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM submissions`).get()).toEqual({ n: 0 });
+  });
+
   it("members can't change flags; admins can", async () => {
     const { add, call } = setup();
     const a = add();
@@ -175,12 +188,12 @@ describe("filters", () => {
     expect(next.items.map((i) => i.id)).toEqual([starred]);
   });
 
-  it("idAtTime sorts with real ids", () => {
+  it("idAt sorts with real ids", () => {
     const at = T0 + 12345;
     const id = newId("sub", at);
-    expect(idAtTime(at) <= id).toBe(true);
-    expect(idAtTime(at + 1) > id).toBe(true);
-    expect(idAtTime(at) > newId("sub", at - 1)).toBe(true);
+    expect(idAt("sub", at) <= id).toBe(true);
+    expect(idAt("sub", at + 1) > id).toBe(true);
+    expect(idAt("sub", at) > newId("sub", at - 1)).toBe(true);
   });
 });
 

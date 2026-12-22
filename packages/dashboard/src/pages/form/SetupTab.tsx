@@ -1,6 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, BookOpen, CheckCircle2, Code2, Inbox, KeyRound, LifeBuoy, ListChecks, Plug, Send, Settings2, XCircle } from "lucide-react";
-import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { toast } from "sonner";
 import { CodeBlock } from "../../components/app/CodeBlock";
@@ -288,12 +287,9 @@ function NextStep({ to, icon, title, text }: { to: string; icon: React.ReactNode
   );
 }
 
-type TestResult = { ok: true; message: string } | { ok: false; message: string };
-
 function TestSubmission({ form }: { form: FormDetail }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [result, setResult] = useState<TestResult | null>(null);
   const send = useMutation({
     mutationFn: async () => {
       const res = await fetch(SUBMIT_URL, {
@@ -311,8 +307,7 @@ function TestSubmission({ form }: { form: FormDetail }) {
       if (!res.ok || !data.success) throw new Error(data.message ?? `Submit failed (${res.status}).`);
       return data;
     },
-    onSuccess: (data) => {
-      setResult({ ok: true, message: data.message ?? "Accepted." });
+    onSuccess: () => {
       toast.success("Test submission sent", {
         description: "It shows up in Submissions in a few seconds.",
         action: { label: "Open", onClick: () => navigate(`/forms/${form.id}/submissions`) },
@@ -326,14 +321,10 @@ function TestSubmission({ form }: { form: FormDetail }) {
       };
       setTimeout(refresh, 2500);
     },
-    onError: (e) => {
-      const message = e instanceof Error ? e.message : "Submit failed.";
-      setResult({ ok: false, message });
-      toast.error(message);
-    },
+    onError: (e) => toast.error(e.message),
   });
   const paused = form.status !== "active";
-  const verified = form.recipients.filter((r) => r.verified).map((r) => r.email);
+  const verified = form.recipients.filter((r) => r.status === "verified").map((r) => r.email);
   return (
     <SectionPanel
       id="test"
@@ -356,15 +347,15 @@ function TestSubmission({ form }: { form: FormDetail }) {
             <span className={cn("col-start-1 row-start-1", !send.isPending && "invisible")}>Sending…</span>
           </span>
         </Button>
-        {result && (
+        {(send.isSuccess || send.isError) && (
           <p role="status" className="flex items-center gap-2 text-sm">
-            {result.ok ? (
+            {send.isSuccess ? (
               <CheckCircle2 className="size-4 text-soft-lime" aria-hidden="true" />
             ) : (
               <XCircle className="size-4 text-soft-red" aria-hidden="true" />
             )}
-            <span className={result.ok ? "text-mist" : "text-soft-red"}>{result.message}</span>
-            {result.ok && (
+            <span className={send.isSuccess ? "text-mist" : "text-soft-red"}>{send.isSuccess ? (send.data.message ?? "Accepted.") : send.error.message}</span>
+            {send.isSuccess && (
               <Link to={`/forms/${form.id}/submissions`} className="text-mist underline underline-offset-2 hover:text-paper">
                 View in Submissions
               </Link>

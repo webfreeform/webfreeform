@@ -26,14 +26,14 @@ const toc = [
 ];
 
 const facts: { label: string; value: string }[] = [
-  { label: "Status", value: `Version 0.1, live` },
+  { label: "Status", value: `${SITE.status}, live` },
   { label: "Made by", value: `${SITE.maker.name}, India` },
   { label: "Licence", value: SITE.license },
   { label: "Runs on", value: "Cloudflare Workers, D1, KV, Queues and Email Sending" },
   { label: "Free plan", value: "Every feature, 500 submissions a month, 2 verified recipients per form" },
 ];
 
-/** Version 0.1 and the next steps, from the changelog and the features page. */
+/** What is live and what comes next, from the changelog and the features page. */
 const roadmap: { t: string; built: boolean }[] = [
   { t: "Submit Button To Inbox", built: true },
   { t: "Multiple Verified Recipients", built: true },
@@ -48,9 +48,9 @@ const roadmap: { t: string; built: boolean }[] = [
   { t: "Inbox With Leads, Notes And Insights", built: true },
   { t: "Email Routing And Daily Digest", built: true },
   { t: "REST API And MCP Server", built: true },
+  { t: "Paid Plans", built: true },
   { t: "Telegram", built: false },
   { t: "One-Click Deploy To Cloudflare", built: false },
-  { t: "Paid Plans", built: false },
 ];
 ---
 <ReadingPage
@@ -186,10 +186,10 @@ const roadmap: { t: string; built: boolean }[] = [
 
   <h2 id="where-it-stands">Where WebfreeForm Stands Today</h2>
   <p>
-    WebfreeForm is at version 0.1 and live. The hosted Free plan is open and has every feature: you can sign in,
+    WebfreeForm is live, at {SITE.status}. The hosted Free plan is open and has every feature: you can sign in,
     create forms, verify recipients and receive submissions by email, with fair limits.
   </p>
-  <p>Here is version 0.1 and what comes next:</p>
+  <p>Here is what works today and what comes next:</p>
   <Table>
     <thead><tr><th>Feature</th><th>Status</th></tr></thead>
     <tbody>

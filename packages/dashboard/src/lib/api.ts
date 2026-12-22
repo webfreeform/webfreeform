@@ -93,14 +93,35 @@ export interface SubmissionFilters {
   assignee?: string;
 }
 
-/** localStorage key for the selected workspace (owner id). Empty = the user's own workspace. */
-export const WORKSPACE_STORAGE_KEY = "wff.workspace";
-export function currentWorkspaceId(): string | null {
+/** localStorage key for the workspace a new tab opens in (an owner id). Empty = the user's own workspace. */
+const WORKSPACE_STORAGE_KEY = "wff.workspace";
+/**
+ * The workspace this tab works in, or null for the user's own. Read from storage once: when another tab switches, this
+ * one must keep saving to the workspace it shows.
+ */
+let workspaceId: string | null = (() => {
   try {
     return localStorage.getItem(WORKSPACE_STORAGE_KEY);
   } catch {
     return null;
   }
+})();
+export const currentWorkspaceId = () => workspaceId;
+export function setWorkspaceId(ownerId: string | null) {
+  workspaceId = ownerId;
+  try {
+    if (ownerId) localStorage.setItem(WORKSPACE_STORAGE_KEY, ownerId);
+    else localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+  } catch {
+    /* private mode: only this tab remembers */
+  }
+}
+
+/** The server takes 100 ids a call: a longer selection goes in several, one after the other. Returns the total. */
+async function perHundred(ids: string[], send: (part: string[]) => Promise<number>) {
+  let total = 0;
+  for (let i = 0; i < ids.length; i += 100) total += await send(ids.slice(i, i + 100));
+  return total;
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<Ok<T>> {
@@ -193,8 +214,9 @@ export const api = {
         `/api/app/forms/${enc(formId)}/submissions${q({ ...p, from: p.from === undefined ? undefined : String(p.from), to: p.to === undefined ? undefined : String(p.to) })}`,
       ),
     /** W1-C: star, archive, read flags for up to 100 submissions. */
-    flags: (formId: string, ids: string[], patch: { starred?: boolean; archived?: boolean; read?: boolean }) =>
-      call<{ changed: number }>("POST", `/api/app/forms/${enc(formId)}/submissions/flags`, { ids, ...patch }),
+    flags: async (formId: string, all: string[], patch: { starred?: boolean; archived?: boolean; read?: boolean }) => ({
+      changed: await perHundred(all, async (ids) => (await call<{ changed: number }>("POST", `/api/app/forms/${enc(formId)}/submissions/flags`, { ids, ...patch })).changed),
+    }),
     /** W1-C: edit field values and/or lead tracking. */
     update: (
       formId: string,
@@ -206,9 +228,12 @@ export const api = {
     removeNote: (formId: string, id: string, noteId: string) =>
       call<object>("DELETE", `/api/app/forms/${enc(formId)}/submissions/${enc(id)}/notes/${enc(noteId)}`),
     get: (formId: string, id: string) => call<{ submission: SubmissionDetail }>("GET", `/api/app/forms/${enc(formId)}/submissions/${enc(id)}`),
-    markSpam: (formId: string, ids: string[], spam: boolean) =>
-      call<{ changed: number }>("POST", `/api/app/forms/${enc(formId)}/submissions/mark-spam`, { ids, spam }),
-    remove: (formId: string, ids: string[]) => call<{ deleted: number }>("POST", `/api/app/forms/${enc(formId)}/submissions/delete`, { ids }),
+    markSpam: async (formId: string, all: string[], spam: boolean) => ({
+      changed: await perHundred(all, async (ids) => (await call<{ changed: number }>("POST", `/api/app/forms/${enc(formId)}/submissions/mark-spam`, { ids, spam })).changed),
+    }),
+    remove: async (formId: string, all: string[]) => ({
+      deleted: await perHundred(all, async (ids) => (await call<{ deleted: number }>("POST", `/api/app/forms/${enc(formId)}/submissions/delete`, { ids })).deleted),
+    }),
     /** Same-origin link that redirects to a fresh signed download URL. */
     fileUrl: (formId: string, submissionId: string, uploadId: string) =>
       `/api/app/forms/${enc(formId)}/submissions/${enc(submissionId)}/files/${enc(uploadId)}`,

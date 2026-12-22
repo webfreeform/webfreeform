@@ -358,7 +358,7 @@ Variables are read at build time, so a change needs a new build. Then add the li
 - **The browser reports a CORS error.** The submit endpoint allows every origin for `POST`, so a real CORS failure usually means a typo in the URL or `credentials: "include"` on the request. Remove it; the API uses no cookies.
 - **`res.json()` throws "Unexpected token <".** The `Accept: application/json` header is missing, so `fetch` followed the redirect to an HTML page.
 - **It works on localhost but not live.** The live domain isn't in allowed domains, or the environment variable wasn't set on the host when it built. Check the network tab: a `403` names the problem.
-- **`429 Too many requests`.** One IP sent more than 20 submissions in a minute and is blocked for an hour, or the form got more than 60 in a minute. The Free plan also has 500 submissions a month; over that you get a `429` with a different message. Repeated testing from one machine is the usual cause.
+- **`429 Too many requests`.** One IP sent more than 20 submissions in a minute (and is blocked for an hour if it keeps going), or the form got more than 120 in a minute. The Free plan also has 500 submissions a month; over that you get a `429` with a different message. Repeated testing from one machine is the usual cause.
 - **The key is `undefined`.** The variable doesn't start with `VITE_`, or the dev server wasn't restarted after editing `.env`.
 - **Two emails for one message.** The button wasn't disabled while sending. Use `isPending`, `isSubmitting` or a `sending` status as shown.
 - **Success, but nothing in the inbox.** Check the dashboard's spam view, then the `botcheck` value as explained above.

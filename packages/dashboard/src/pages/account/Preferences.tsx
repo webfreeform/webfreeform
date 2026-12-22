@@ -16,20 +16,20 @@ export default function Preferences() {
   const me = useMe();
   const prefs = useQuery({ queryKey: qk.preferences, queryFn: api.preferences.get, staleTime: 60_000 });
   const qc = useQueryClient();
+  const show = (patch: Partial<Prefs>) =>
+    qc.setQueryData<{ preferences: Prefs }>(qk.preferences, (old) => old && { ...old, preferences: { ...old.preferences, ...patch } });
   const save = useMutation({
     mutationFn: (patch: Partial<Prefs>) => api.preferences.update(patch),
-    // Optimistic: the switch moves at once and goes back if the save fails.
+    // Optimistic: the switch moves at once and goes back if the save fails. Only that switch, because the other one
+    // may be saving at the same time.
     onMutate: async (patch) => {
       await qc.cancelQueries({ queryKey: qk.preferences });
-      const before = qc.getQueryData<{ preferences: Prefs }>(qk.preferences);
-      if (before) qc.setQueryData(qk.preferences, { ...before, preferences: { ...before.preferences, ...patch } });
-      return { before };
+      show(patch);
     },
-    onError: (e, _patch, ctx) => {
-      if (ctx?.before) qc.setQueryData(qk.preferences, ctx.before);
+    onError: (e, patch) => {
+      show(Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, !v])));
       toast.error(errorMessage(e));
     },
-    onSuccess: (data) => qc.setQueryData(qk.preferences, (old: object | undefined) => ({ ...old, preferences: data.preferences })),
   });
 
   if (me.isLoading || prefs.isLoading) return <LoadingCard />;

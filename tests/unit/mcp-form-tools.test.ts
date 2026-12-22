@@ -61,7 +61,7 @@ describe("MCP form set-up tools", () => {
     expect(f.form_id).toMatch(/^frm_/);
     expect(f.access_key).toMatch(/^[0-9a-f-]{36}$/);
     expect(f.submit_url).toBe("https://api.example.test/submit");
-    expect(f.recipients).toEqual([{ email: "owner@example.test", verified: true, delivery: "to" }]);
+    expect(f.recipients).toEqual([{ email: "owner@example.test", verified: true, status: "verified", delivery: "to" }]);
     expect(made.structuredContent.next_steps.length).toBeGreaterThan(0);
 
     const code = (await call(k, "get_form_code", { form_id: f.form_id, framework: "react" })).structuredContent.data;
@@ -109,6 +109,16 @@ describe("MCP form set-up tools", () => {
     expect((await call(limited, "create_form", { name: "X" })).content[0].text).toMatch(/limited to some forms/);
     expect((await call(limited, "get_form", { form_id: FORM_B })).isError).toBe(true);
     expect((await call(limited, "update_form", { form_id: FORM_A, name: "Renamed" })).isError).toBeUndefined();
+  });
+
+  it("a key limited to some forms only sees the email addresses those forms use", async () => {
+    const { call, key, db } = setup();
+    const emails = async (k: string) => (await call(k, "list_recipient_emails")).structuredContent.data.map((e: { email: string }) => e.email).sort();
+    const limited = await key(ALL, [FORM_A]);
+    expect(await emails(limited)).toEqual([]);
+    db.prepare(`INSERT INTO form_recipients (form_id, address_id, created_at, delivery) VALUES (?, 'adr_own', 1, 'to')`).run(FORM_A);
+    expect(await emails(limited)).toEqual(["owner@example.test"]);
+    expect(await emails(await key())).toEqual(["owner@example.test", "pending@example.test"]);
   });
 
   it("adds a recipient (verification email sent) and a Slack integration", async () => {

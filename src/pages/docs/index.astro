@@ -86,7 +86,7 @@ const ideas: { icon: IconName; t: string; d: string }[] = [
   { icon: "key", t: "The Access Key Is Public", d: "It is a UUID that tells us which form a submission belongs to. It sits in your page source by design, because it can only send to your form. It can't read submissions or change settings." },
   { icon: "globe", t: "Allowed Domains Decide Who May Post", d: "List your site's domain in the form's settings and we refuse submissions from anywhere else. An entry such as example.com also covers www.example.com, a pattern such as *.example.com covers every subdomain, and localhost always works, so testing stays easy." },
   { icon: "shield", t: "Spam Protection Comes In Layers", d: "A honeypot field and a content filter are on by default. You can add Cloudflare Turnstile, hCaptcha or reCAPTCHA v3 per form. Bots caught by the honeypot get a fake success and nothing is stored." },
-  { icon: "redirect", t: "Redirect Or JSON", d: "A form posted the classic way gets a 303 redirect to a thank-you page. A fetch request that sends JSON, or asks for it with an Accept header, gets JSON back. Errors are JSON either way." },
+  { icon: "redirect", t: "Redirect Or JSON", d: "A form posted the classic way gets a 303 redirect to a thank-you page. A fetch request that sends JSON, or asks for it with an Accept header, gets JSON back. Errors are JSON too, except that a classic post over a limit gets a short page." },
   { icon: "braces", t: "Hidden Fields Are Settings", d: "Names such as subject, from_name, replyto and redirect change how one submission is handled and never appear as content." },
   { icon: "mail", t: "Notifications Go To Verified Addresses Only", d: "Your sign-in address counts as verified. Extra recipients confirm by email before they receive anything, so nobody can use your form to email strangers." },
 ];
@@ -95,7 +95,7 @@ const limits: { k: string; v: string }[] = [
   { k: "Recipients", v: "Up to 2 verified addresses per form" },
   { k: "Stored submissions", v: "Kept for 30 days, then deleted automatically" },
   { k: "Fields per submission", v: "100, each up to 10,000 characters" },
-  { k: "Rate limits", v: "20 requests a minute per IP, 60 a minute per access key" },
+  { k: "Rate limits", v: "20 requests a minute per IP, 120 a minute per access key" },
   { k: "File uploads", v: "Up to 5 files and 10 MB per submission, 1 GB of storage a month" },
   { k: "Features", v: "Every feature is on Free: spam rules, the AI spam check, integrations, the API and more" },
 ];
@@ -207,7 +207,7 @@ const limits: { k: string; v: string }[] = [
       <IconCards class="mt-8" items={sections} />
     </section>
 
-    <section class="mt-20 sm:mt-24" aria-labelledby="fw-title">
+    <section id="frameworks" class="mt-20 scroll-mt-24 sm:mt-24" aria-labelledby="fw-title">
       <SplitHeader id="fw-title" title="Framework Guides">
         A working contact form for each, copied straight into your project.
       </SplitHeader>

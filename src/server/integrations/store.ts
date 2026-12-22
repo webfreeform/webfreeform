@@ -1,6 +1,7 @@
 import type { AttachmentInfo, DeliveryRecord, DeliveryStatus, IntegrationSummary, IntegrationType } from "../app/types";
 import { decryptSecret, encryptSecret } from "../crypto";
 import type { Env } from "../env";
+import { FORM_SENDS_SQL } from "../forms";
 
 /**
  * D1 access for integrations and the delivery log. Secrets (URLs with tokens, signing secrets, chat ids, refresh
@@ -180,14 +181,14 @@ export function targetHost(type: IntegrationType, pub: Record<string, string>): 
   }
 }
 
-/** The owner's plan and account email for a form (for plan gates and notices). */
+/** The owner's plan and account email for a form that may still send (FORM_SENDS_SQL); null when it may not. */
 export async function formOwner(env: Env, formId: string) {
   return env.DB.prepare(
-    `SELECT f.id AS form_id, f.name AS form_name, f.owner_id, f.deleted_at, u.email, COALESCE(u.plan, 'free') AS plan
-       FROM forms f JOIN users u ON u.id = f.owner_id WHERE f.id = ?1`,
+    `SELECT f.id AS form_id, f.name AS form_name, f.owner_id, u.email, COALESCE(u.plan, 'free') AS plan
+       FROM forms f JOIN users u ON u.id = f.owner_id WHERE f.id = ?1 AND ${FORM_SENDS_SQL}`,
   )
     .bind(formId)
-    .first<{ form_id: string; form_name: string; owner_id: string; deleted_at: number | null; email: string | null; plan: string }>();
+    .first<{ form_id: string; form_name: string; owner_id: string; email: string | null; plan: string }>();
 }
 
 /** Random bytes as base64url (no padding). */

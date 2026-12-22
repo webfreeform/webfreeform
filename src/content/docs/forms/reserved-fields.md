@@ -67,7 +67,7 @@ Hidden inputs are only hidden from view. Anyone can read them in the page source
 
 Identifies the form. The key is a UUID and is public by design: anyone can see it in your page source, and that is fine, because it only lets someone send to your form. It cannot read submissions or change settings. If a key is abused, pause the form, add [allowed domains](/docs/features/spam-protection#allowed-domains), or create a new form.
 
-Instead of a field, you can put the key in the URL: `POST https://api.webfreeform.com/submit/YOUR_ACCESS_KEY`. If both are present, the URL wins. A missing key gets "Missing access_key. Add a hidden access_key field to your form." and a malformed or unknown one gets "Invalid access key. Copy it again from your dashboard."
+Instead of a field, you can put the key in the URL: `POST https://api.webfreeform.com/submit/YOUR_ACCESS_KEY`. If both are present, the URL wins. A missing key gets "Missing access_key. Add a hidden access_key field to your form." a malformed one gets "Invalid access key. Copy it again from your dashboard." and an unknown one gets "Invalid access key. No form uses this key, so check it against the key on your form's Setup page."
 
 `apikey` is accepted as an alias for compatibility.
 

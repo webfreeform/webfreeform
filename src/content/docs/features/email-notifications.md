@@ -268,7 +268,7 @@ If a colleague clicked unsubscribe by mistake, they won't get notifications unti
 
 Submissions are queued the moment they arrive, and the success response is only sent once the submission is safely queued. The email usually follows within seconds.
 
-If the mail system has a temporary problem, the job is retried with growing delays (starting at around 20 seconds and capped at 10 minutes), up to 5 times. When Cloudflare reports an address as suppressed because it bounced or complained before, we mark it as bounced and stop sending to it, so one bad address doesn't keep failing. Problems on our side, such as a sending limit, are retried and never mark your address as bounced.
+If the mail system has a temporary problem, we try again after 20 seconds, 2 minutes, 15 minutes, 2 hours and 12 hours. When Cloudflare reports an address as suppressed because it bounced or complained before, we mark it as bounced and stop sending to it, so one bad address doesn't keep failing. Problems on our side, such as a sending limit, are retried and never mark your address as bounced.
 
 ## What Is Not Emailed
 

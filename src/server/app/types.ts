@@ -262,8 +262,8 @@ export interface FormDetail {
   recipients: {
     id: string;
     email: string;
-    verified: boolean;
-    unsubscribed: boolean;
+    /** Only a "verified" address gets mail. */
+    status: LinkedEmail["status"];
     delivery: RecipientDelivery;
     /** W1-D: only submissions matching this get sent to the recipient. null = every submission. */
     condition: RecipientCondition | null;
@@ -475,8 +475,6 @@ export interface EmailFormUsage {
   /** This email is a recipient of the form. */
   linked: boolean;
   delivery: RecipientDelivery | null;
-  /** The address opted out of this one form ("Stop receiving these"). */
-  unsubscribed: boolean;
   recipientCount: number;
 }
 
@@ -514,8 +512,6 @@ export interface RecipientTokenInfo {
 }
 
 export const RETENTION_OPTIONS = [7, 30, 90, 365, 1095] as const;
-
-export const RETENTION_FOREVER = "never" as const;
 
 // ------------------------------------------------------------------------------------------------ integrations
 

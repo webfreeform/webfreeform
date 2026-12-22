@@ -151,6 +151,16 @@ describe("invites", () => {
     expect(await acceptInvite(env, bob, token)).toEqual({ ownerId: "usr_owner" });
   });
 
+  it("an invite whose member could not be added stays open, so the link works on the next click", async () => {
+    const { db, env, owner, bob } = setup();
+    await createInvite(env, "https://app.example.test", own(owner), owner, { email: bob.email, role: "member" });
+    const token = lastInviteToken(db);
+    db.exec(`CREATE TRIGGER no_members BEFORE INSERT ON workspace_members BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+    await expect(acceptInvite(env, bob, token)).rejects.toThrow("disk full");
+    db.exec(`DROP TRIGGER no_members`);
+    expect(await acceptInvite(env, bob, token)).toEqual({ ownerId: owner.id });
+  });
+
   it("refuses a different signed-in email, an expired link and a revoked one", async () => {
     const { env, owner, bob, eve, db } = setup();
     await createInvite(env, "https://app.example.test", own(owner), owner, { email: "bob@example.test", role: "member" });

@@ -70,7 +70,6 @@ export default function IntegrationsTab() {
   const [dialog, setDialog] = useState<DialogState>(null);
   const [secret, setSecret] = useState<string | null>(null);
   const [logFilter, setLogFilter] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
 
   const q = useQuery({ queryKey: qk.integrations(form.id), queryFn: () => api.integrations.list(form.id) });
@@ -82,26 +81,24 @@ export default function IntegrationsTab() {
 
   const toggle = useMutation({
     mutationFn: ({ i, enabled }: { i: IntegrationSummary; enabled: boolean }) => api.integrations.update(form.id, i.id, { enabled }),
-    onMutate: ({ i }) => setBusyId(i.id),
     onSuccess: (res) => {
       toast.success(res.integration.enabled ? "Switched on" : "Switched off");
       refresh();
     },
     onError: (e) => toast.error(errorMessage(e)),
-    onSettled: () => setBusyId(null),
   });
 
   const test = useMutation({
     mutationFn: (i: IntegrationSummary) => api.integrations.test(form.id, i.id),
-    onMutate: (i) => setBusyId(i.id),
     onSuccess: ({ delivery }) => {
       if (delivery.status === "sent") toast.success("Test sent");
       else toast.error(delivery.error ? `Test failed: ${delivery.error}` : "Test failed");
       refresh();
     },
     onError: (e) => toast.error(errorMessage(e)),
-    onSettled: () => setBusyId(null),
   });
+
+  const isBusy = (id: string) => (toggle.isPending && toggle.variables.i.id === id) || (test.isPending && test.variables.id === id);
 
   const rotate = useMutation({
     mutationFn: (i: IntegrationSummary) => api.integrations.rotateSecret(form.id, i.id),
@@ -238,7 +235,7 @@ export default function IntegrationsTab() {
                             key={i.id}
                             i={i}
                             available={available}
-                            busy={busyId === i.id}
+                            busy={isBusy(i.id)}
                             onToggle={(enabled) => toggle.mutate({ i, enabled })}
                             onAction={(a) => onAction(i, a)}
                           />

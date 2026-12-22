@@ -9,6 +9,8 @@ import { r2KeyFor } from "./sign";
 
 /** An unattached upload is deleted by the cron this long after it was stored (or its token issued). */
 export const UNATTACHED_TTL_MS = 60 * 60_000;
+/** Files of an accepted submission wait longer: the queue may retry storing it for about 14 hours (consumer.ts). */
+export const ACCEPTED_TTL_MS = 24 * 60 * 60_000;
 
 const month = (ms: number) => new Date(ms).toISOString().slice(0, 7);
 

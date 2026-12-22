@@ -72,7 +72,6 @@ export function FormSites({ formId }: { formId: string }) {
           {sites.map((s) => {
             const Icon = ICON[s.kind];
             const check = s.state !== "ok" && !s.reviewed;
-            const busy = act.isPending && act.variables?.host === s.host;
             return (
               <li key={s.host} className={cn("flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-white/[0.06] px-5 py-3 sm:px-6", !hint && "last:border-b-0")}>
                 <RowTile muted={s.kind !== "site" || s.messages === 0}>
@@ -101,7 +100,7 @@ export function FormSites({ formId }: { formId: string }) {
                 {manage && (s.state === "blocked" || check) && (
                   <div className="flex gap-2 max-sm:w-full max-sm:pl-11">
                     {s.state === "blocked" && (
-                      <Button variant="secondary" size="xs" className="max-md:h-11 max-md:px-3" disabled={busy} onClick={() => act.mutate({ host: s.host, action: "allow" })} aria-label={`Allow ${s.host}`}>
+                      <Button variant="secondary" size="xs" className="max-md:h-11 max-md:px-3" disabled={act.isPending} onClick={() => act.mutate({ host: s.host, action: "allow" })} aria-label={`Allow ${s.host}`}>
                         Allow
                       </Button>
                     )}
@@ -110,7 +109,7 @@ export function FormSites({ formId }: { formId: string }) {
                         variant={s.state === "new" ? "secondary" : "ghost"}
                         size="xs"
                         className="max-md:h-11 max-md:px-3"
-                        disabled={busy}
+                        disabled={act.isPending}
                         onClick={() => act.mutate({ host: s.host, action: "review" })}
                         aria-label={s.state === "new" ? `${s.host} is mine` : `Ignore ${s.host}`}
                       >

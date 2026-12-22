@@ -1,9 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { autoresponderPublicRoutes } from "../../src/server/autoresponder/routes";
 import {
   AUTORESPOND_MAX_ATTEMPTS,
   autoresponderEmailHash,
-  domainCandidates,
   enqueueAutoresponder,
   handleAutorespondJob,
   isRoleAddress,
@@ -11,10 +10,13 @@ import {
 import { deleteSubmissions } from "../../src/server/app/submissions";
 import { handleQueue } from "../../src/server/consumer";
 import type { Env, Job, PendingSubmission } from "../../src/server/env";
+import { resetBlockedDomainCache } from "../../src/server/spam";
 import { autoresponderBlockToken, verifyAutoresponderBlockToken } from "../../src/server/unsubscribe";
 import { createD1, createKv, seedOwner } from "./helpers/d1";
 
 type DB = ReturnType<typeof createD1>["db"];
+
+beforeEach(() => resetBlockedDomainCache());
 
 function setup(opts: { captcha?: string; prod?: boolean; send?: (m: Record<string, unknown>) => Promise<{ messageId?: string }> } = {}) {
   const { db, d1 } = createD1();
@@ -189,6 +191,7 @@ describe("guardrails", () => {
       ["postmaster@example.test", "role_address"],
       ["x@sub.mailinator.test", "blocked_domain"],
       ["x@files.zip", "blocked_domain"],
+      ["x@yopmail.com", "blocked_domain"], // the built-in throwaway list, with nothing in D1
     ];
     for (const [email, reason] of cases) {
       const sid = submission(t.db, t.form, t.user, email);
@@ -239,11 +242,10 @@ describe("guardrails", () => {
     expect(outbox(t.db)).toHaveLength(1);
   });
 
-  it("helpers: role addresses and domain candidates", () => {
+  it("role addresses", () => {
     expect(isRoleAddress("No-Reply@x.test")).toBe(true);
     expect(isRoleAddress("abuse+tag@x.test")).toBe(true);
     expect(isRoleAddress("ada@x.test")).toBe(false);
-    expect(domainCandidates("a@mail.sub.example.co")).toEqual(["mail.sub.example.co", "sub.example.co", "example.co", ".co"]);
   });
 });
 

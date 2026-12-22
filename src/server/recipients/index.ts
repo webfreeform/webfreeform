@@ -1,9 +1,9 @@
 import { AppError, bad, normEmail, notFound } from "../app/errors";
-import { invalidateForm } from "../app/forms";
 import { getPlan } from "../app/plans";
 import { verifyRecipientEmail } from "../email/templates/verifyRecipient";
 import type { BulkEmailFormsResult, EmailFormUsage, EmailFormsData, LinkedEmail, RecipientTokenInfo } from "../app/types";
 import type { Env } from "../env";
+import { ADDRESS_STATUS_SQL } from "../forms";
 import { newId, sha256Hex } from "../ids";
 import { sendEmail } from "../mailer";
 import { DAY, MINUTE, looksLikeToken, randomToken } from "../auth/tokens";
@@ -18,7 +18,7 @@ const TARGET_WINDOW_MS = 30 * DAY;
 
 export async function listLinkedEmails(env: Env, owner: { id: string; email: string }): Promise<LinkedEmail[]> {
   const { results } = await env.DB.prepare(
-    `SELECT a.id, a.email, a.verified_at, a.verification_sent_at, a.unsubscribed_at, a.bounced_at, a.complained_at, a.created_at,
+    `SELECT a.id, a.email, a.verified_at, a.verification_sent_at, a.created_at, ${ADDRESS_STATUS_SQL} AS status,
             (SELECT COUNT(*) FROM form_recipients fr JOIN forms f ON f.id = fr.form_id
               WHERE fr.address_id = a.id AND f.deleted_at IS NULL) AS form_count
        FROM recipient_addresses a WHERE a.owner_id = ?1 ORDER BY a.created_at`,
@@ -28,7 +28,7 @@ export async function listLinkedEmails(env: Env, owner: { id: string; email: str
   return results.map((r) => ({
     id: r.id,
     email: r.email,
-    status: r.bounced_at || r.complained_at ? "bounced" : r.unsubscribed_at ? "unsubscribed" : r.verified_at ? "verified" : "pending",
+    status: r.status,
     verifiedAt: r.verified_at,
     verificationSentAt: r.verification_sent_at,
     createdAt: r.created_at,
@@ -89,17 +89,17 @@ async function sendVerification(env: Env, origin: string, owner: { id: string; e
 export async function addLinkedEmail(env: Env, origin: string, owner: { id: string; email: string }, rawEmail: unknown) {
   const email = normEmail(rawEmail);
   const existing = await env.DB.prepare(
-    `SELECT id, verified_at, unsubscribed_at, verification_sent_at FROM recipient_addresses WHERE owner_id = ?1 AND email = ?2`,
+    `SELECT a.id, a.verification_sent_at, ${ADDRESS_STATUS_SQL} AS status FROM recipient_addresses a WHERE a.owner_id = ?1 AND a.email = ?2`,
   )
     .bind(owner.id, email)
-    .first<{ id: string; verified_at: number | null; unsubscribed_at: number | null; verification_sent_at: number | null }>();
+    .first<{ id: string; verification_sent_at: number | null; status: LinkedEmail["status"] }>();
 
   if (existing) {
-    if (existing.verified_at && !existing.unsubscribed_at) throw new AppError(409, "This email is already linked and verified.", "email");
+    if (existing.status === "verified") throw new AppError(409, "This email is already linked and verified.", "email");
     if (existing.verification_sent_at && Date.now() - existing.verification_sent_at < RESEND_GAP_MS) {
       throw new AppError(429, "A verification email was sent a few minutes ago. Check the inbox, or try again in 10 minutes.", "email");
     }
-    // Re-adding an address that opted out needs a fresh confirmation.
+    // Re-adding an address that opted out or bounced needs a fresh confirmation.
     await env.DB.prepare(`UPDATE recipient_addresses SET verified_at = NULL WHERE id = ?1 AND owner_id = ?2`).bind(existing.id, owner.id).run();
     await sendVerification(env, origin, owner, existing.id, email);
     return { id: existing.id };
@@ -118,12 +118,12 @@ export async function addLinkedEmail(env: Env, origin: string, owner: { id: stri
 
 export async function resendVerification(env: Env, origin: string, owner: { id: string; email: string }, addressId: string) {
   const row = await env.DB.prepare(
-    `SELECT id, email, verified_at, unsubscribed_at, verification_sent_at FROM recipient_addresses WHERE id = ?1 AND owner_id = ?2`,
+    `SELECT a.id, a.email, a.verification_sent_at, ${ADDRESS_STATUS_SQL} AS status FROM recipient_addresses a WHERE a.id = ?1 AND a.owner_id = ?2`,
   )
     .bind(addressId, owner.id)
-    .first<{ id: string; email: string; verified_at: number | null; unsubscribed_at: number | null; verification_sent_at: number | null }>();
+    .first<{ id: string; email: string; verification_sent_at: number | null; status: LinkedEmail["status"] }>();
   if (!row) throw notFound("Linked email not found.");
-  if (row.verified_at && !row.unsubscribed_at) throw bad("This email is already verified.");
+  if (row.status === "verified") throw bad("This email is already verified.");
   if (row.verification_sent_at && Date.now() - row.verification_sent_at < RESEND_GAP_MS) {
     throw new AppError(429, "You can resend once every 10 minutes.");
   }
@@ -134,11 +134,6 @@ export async function resendVerification(env: Env, origin: string, owner: { id: 
 export async function removeLinkedEmail(env: Env, ownerId: string, addressId: string) {
   const row = await env.DB.prepare(`SELECT id FROM recipient_addresses WHERE id = ?1 AND owner_id = ?2`).bind(addressId, ownerId).first();
   if (!row) throw notFound("Linked email not found.");
-  const { results: forms } = await env.DB.prepare(
-    `SELECT f.access_key FROM form_recipients fr JOIN forms f ON f.id = fr.form_id WHERE fr.address_id = ?1 AND f.owner_id = ?2`,
-  )
-    .bind(addressId, ownerId)
-    .all<{ access_key: string }>();
   await env.DB.batch([
     env.DB.prepare(
       `DELETE FROM form_recipients WHERE address_id = (SELECT id FROM recipient_addresses WHERE id = ?1 AND owner_id = ?2)`,
@@ -148,7 +143,6 @@ export async function removeLinkedEmail(env: Env, ownerId: string, addressId: st
     ).bind(addressId, ownerId),
     env.DB.prepare(`DELETE FROM recipient_addresses WHERE id = ?1 AND owner_id = ?2`).bind(addressId, ownerId),
   ]);
-  await Promise.all(forms.map((f) => invalidateForm(env, f.access_key)));
 }
 
 /** Read-only look at a recipient token (GET-safe: never consumes it, so mail scanners can't use it up). */
@@ -169,7 +163,7 @@ export async function peekRecipientToken(env: Env, token: unknown): Promise<Reci
   };
 }
 
-/** Confirm a recipient: single use, then refresh every KV snapshot of that owner's forms using it. */
+/** Confirm a recipient (single use). The link came out of that inbox, so an old bounce or opt-out no longer holds. */
 export async function confirmRecipient(env: Env, token: unknown) {
   if (!looksLikeToken(token)) throw bad("This link is not valid.");
   const now = Date.now();
@@ -182,14 +176,10 @@ export async function confirmRecipient(env: Env, token: unknown) {
     .first<{ address_id: string; user_id: string; email: string }>();
   if (!used) throw new AppError(410, "This link has expired or was already used. Ask the account owner to send a new one.");
   await env.DB.prepare(
-    `UPDATE recipient_addresses SET verified_at = ?3, unsubscribed_at = NULL WHERE id = ?1 AND owner_id = ?2`,
+    `UPDATE recipient_addresses SET verified_at = ?3, unsubscribed_at = NULL, bounced_at = NULL WHERE id = ?1 AND owner_id = ?2`,
   )
     .bind(used.address_id, used.user_id, now)
     .run();
-  const { results } = await env.DB.prepare(`SELECT access_key FROM forms WHERE owner_id = ?1 AND deleted_at IS NULL`)
-    .bind(used.user_id)
-    .all<{ access_key: string }>();
-  await Promise.all(results.map((f) => invalidateForm(env, f.access_key)));
   return { email: used.email };
 }
 
@@ -197,10 +187,10 @@ const MAX_BULK_FORMS = 500;
 
 async function ownedAddress(env: Env, ownerId: string, addressId: string) {
   const row = await env.DB.prepare(
-    `SELECT id, email, verified_at, unsubscribed_at, bounced_at, complained_at FROM recipient_addresses WHERE id = ?1 AND owner_id = ?2`,
+    `SELECT a.id, a.email, ${ADDRESS_STATUS_SQL} AS status FROM recipient_addresses a WHERE a.id = ?1 AND a.owner_id = ?2`,
   )
     .bind(addressId, ownerId)
-    .first<{ id: string; email: string; verified_at: number | null; unsubscribed_at: number | null; bounced_at: number | null; complained_at: number | null }>();
+    .first<{ id: string; email: string; status: LinkedEmail["status"] }>();
   if (!row) throw notFound("Linked email not found.");
   return row;
 }
@@ -209,14 +199,14 @@ async function ownedAddress(env: Env, ownerId: string, addressId: string) {
 export async function emailFormUsage(env: Env, owner: { id: string; plan: string }, addressId: string): Promise<EmailFormsData> {
   await ownedAddress(env, owner.id, addressId);
   const { results } = await env.DB.prepare(
-    `SELECT f.id, f.name, f.website, fr.delivery, fr.unsubscribed_at, fr.address_id IS NOT NULL AS linked,
+    `SELECT f.id, f.name, f.website, fr.delivery, fr.address_id IS NOT NULL AS linked,
             (SELECT COUNT(*) FROM form_recipients x WHERE x.form_id = f.id) AS recipient_count
        FROM forms f LEFT JOIN form_recipients fr ON fr.form_id = f.id AND fr.address_id = ?2
       WHERE f.owner_id = ?1 AND f.deleted_at IS NULL
       ORDER BY f.name COLLATE NOCASE`,
   )
     .bind(owner.id, addressId)
-    .all<{ id: string; name: string; website: string | null; delivery: string | null; unsubscribed_at: number | null; linked: number; recipient_count: number }>();
+    .all<{ id: string; name: string; website: string | null; delivery: string | null; linked: number; recipient_count: number }>();
   const plan = await getPlan(env, owner.plan);
   const forms: EmailFormUsage[] = results.map((r) => ({
     id: r.id,
@@ -224,7 +214,6 @@ export async function emailFormUsage(env: Env, owner: { id: string; plan: string
     website: r.website,
     linked: r.linked === 1,
     delivery: r.linked === 1 ? (r.delivery === "cc" || r.delivery === "bcc" ? r.delivery : "to") : null,
-    unsubscribed: r.unsubscribed_at !== null,
     recipientCount: r.recipient_count,
   }));
   return { forms, recipientsPerForm: plan.recipientsPerForm };
@@ -253,7 +242,7 @@ export async function bulkSetEmailForms(
   if (add.length === 0 && remove.length === 0) return { added: [], removed: [], skipped: [] };
 
   const addr = await ownedAddress(env, owner.id, addressId);
-  if (add.length && (!addr.verified_at || addr.unsubscribed_at || addr.bounced_at || addr.complained_at)) {
+  if (add.length && addr.status !== "verified") {
     throw bad("Only a verified email can be added to forms.", "add");
   }
   const plan = await getPlan(env, owner.plan);
@@ -261,12 +250,12 @@ export async function bulkSetEmailForms(
   // Before and after: which of the named forms exist (live, this owner's) and have this email.
   const state = async () => {
     const { results } = await env.DB.prepare(
-      `SELECT f.id, f.name, f.access_key,
+      `SELECT f.id, f.name,
               EXISTS (SELECT 1 FROM form_recipients x WHERE x.form_id = f.id AND x.address_id = ?2) AS linked
          FROM forms f WHERE f.owner_id = ?1 AND f.deleted_at IS NULL AND f.id IN (SELECT value FROM json_each(?3))`,
     )
       .bind(owner.id, addressId, touched)
-      .all<{ id: string; name: string; access_key: string; linked: number }>();
+      .all<{ id: string; name: string; linked: number }>();
     return new Map(results.map((r) => [r.id, r]));
   };
   const before = await state();
@@ -304,6 +293,5 @@ export async function bulkSetEmailForms(
     else if (was.linked === 1 && now.linked !== 1) removed.push(id);
     else if (now.linked === 1) skipped.push({ id, name: now.name, reason: "last_recipient" });
   }
-  await Promise.all([...added, ...removed].map((id) => invalidateForm(env, after.get(id)!.access_key)));
   return { added, removed, skipped };
 }

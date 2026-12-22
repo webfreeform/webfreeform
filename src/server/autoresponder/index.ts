@@ -3,9 +3,11 @@ import { autoresponderTextProblem } from "../app/validation";
 import { hmacHex } from "../crypto";
 import type { Env, Job, JobOutcome, PendingSubmission } from "../env";
 import { autoresponderOffEmail, autoresponseEmail } from "../email/templates/autoresponse";
+import { DELIVERABLE_SQL, FORM_SENDS_SQL } from "../forms";
 import { newId } from "../ids";
-import { sendEmail, senderDisplayName } from "../mailer";
+import { sendEmail, senderDisplayName, type SendResult } from "../mailer";
 import { looksLikeEmail } from "../parse";
+import { isBlockedEmail } from "../spam";
 import { autoresponderBlockUrl, emailLinkOrigin } from "../unsubscribe";
 
 /**
@@ -57,16 +59,6 @@ export function isRoleAddress(email: string): boolean {
 /** HMAC of the lowercased address: the cap log never holds third-party addresses in clear. */
 export const autoresponderEmailHash = (env: Env, email: string) => hmacHex(env, `ar-email:v1:${email.trim().toLowerCase()}`);
 
-/** Domain and its parents, plus the TLD as ".tld", for the blocked_domains lookup. */
-export function domainCandidates(email: string): string[] {
-  const domain = email.slice(email.lastIndexOf("@") + 1).toLowerCase().replace(/\.$/, "");
-  const labels = domain.split(".");
-  const out: string[] = [];
-  for (let i = 0; i < labels.length - 1; i++) out.push(labels.slice(i).join("."));
-  if (labels.length > 1) out.push(`.${labels[labels.length - 1]}`);
-  return out;
-}
-
 /** Called by the consumer after a clean submission is stored (never for spam). One read; one job when the form has it on. */
 export async function enqueueAutoresponder(env: Env, s: PendingSubmission): Promise<void> {
   if (s.isSpam || !s.email || !looksLikeEmail(s.email)) return;
@@ -94,8 +86,6 @@ interface Row {
   ar_reply_to: string | null;
   ar_cap: number | null;
   plan: string | null;
-  owner_status: string | null;
-  owner_deleted: number | null;
   created_at: number;
 }
 
@@ -124,12 +114,7 @@ async function recordSkip(env: Env, row: { formId: string; ownerId: string; subm
 /** Why this address may not get an autoresponse right now, or null. */
 async function addressProblem(env: Env, ownerId: string, email: string, now: number): Promise<SkipReason | null> {
   if (isRoleAddress(email)) return "role_address";
-  const blocked = await env.DB.prepare(
-    `SELECT 1 AS x FROM blocked_domains WHERE kind = 'email' AND domain IN (SELECT value FROM json_each(?1)) LIMIT 1`,
-  )
-    .bind(JSON.stringify(domainCandidates(email)))
-    .first();
-  if (blocked) return "blocked_domain";
+  if (await isBlockedEmail(env, email)) return "blocked_domain";
   const suppressed = await env.DB.prepare(
     `SELECT 1 AS x FROM suppressions WHERE email = ?1 AND (expires_at IS NULL OR expires_at > ?2)
      UNION ALL
@@ -204,9 +189,9 @@ export async function handleAutorespondJob(env: Env, job: Extract<Job, { t: "aut
             f.autoresponder_enabled AS ar_enabled, f.autoresponder_from_name AS ar_from_name,
             f.autoresponder_subject AS ar_subject, f.autoresponder_message AS ar_message,
             f.autoresponder_reply_to AS ar_reply_to, f.autoresponder_daily_cap AS ar_cap,
-            u.plan, u.status AS owner_status, u.deleted_at AS owner_deleted
+            u.plan
        FROM submissions s JOIN forms f ON f.id = s.form_id JOIN users u ON u.id = f.owner_id
-      WHERE s.id = ?1 AND s.form_id = ?2 AND f.deleted_at IS NULL`,
+      WHERE s.id = ?1 AND s.form_id = ?2 AND ${FORM_SENDS_SQL}`,
   )
     .bind(job.submissionId, job.formId)
     .first<Row>();
@@ -217,7 +202,8 @@ export async function handleAutorespondJob(env: Env, job: Extract<Job, { t: "aut
   const ids = { formId: job.formId, ownerId: row.owner_id, submissionId: job.submissionId, emailHash };
 
   const limits = featureLimits(row.plan).autoresponder;
-  if (row.ar_enabled !== 1 || row.form_status !== "active" || row.owner_status === "blocked" || row.owner_deleted) {
+  // Stricter than the owner's own notifications: a paused form writes to no visitor either.
+  if (row.ar_enabled !== 1 || row.form_status !== "active") {
     await recordSkip(env, ids, "disabled");
     return "done";
   }
@@ -273,44 +259,11 @@ export async function handleAutorespondJob(env: Env, job: Extract<Job, { t: "aut
     }
   }
 
-  // Reply-To only if it is still one of the owner's verified, deliverable linked emails.
-  let replyTo: string | undefined;
-  if (row.ar_reply_to) {
-    const ok = await env.DB.prepare(
-      `SELECT 1 AS x FROM recipient_addresses WHERE owner_id = ?1 AND email = ?2 AND verified_at IS NOT NULL
-          AND unsubscribed_at IS NULL AND bounced_at IS NULL AND complained_at IS NULL`,
-    )
-      .bind(row.owner_id, row.ar_reply_to)
-      .first();
-    if (ok && looksLikeEmail(row.ar_reply_to)) replyTo = row.ar_reply_to;
-  }
-
-  const origin = emailLinkOrigin(env, job.origin ?? null);
-  const blockUrl = origin ? await autoresponderBlockUrl(env, origin, job.formId, email) : null;
-  const mail = autoresponseEmail({
-    appName: env.APP_NAME,
-    subject,
-    intro: row.ar_message,
-    formName: autoresponderTextProblem(row.form_name) ? null : row.form_name,
-    siteHost: siteHostOf(row.website),
-    blockUrl,
+  // From here on the claim must end as sent, as failed, or handed back: an error counts as a failed send.
+  const result = await sendAutoresponse(env, job, row, email, subject).catch((err): SendResult => {
+    console.error("Autoresponse failed", err instanceof Error ? err.message : String(err));
+    return { ok: false, permanent: false, error: "error" };
   });
-  const result = await sendEmail(env, {
-    from: { email: env.MAIL_FROM, name: senderDisplayName(row.ar_from_name, row.from_name, env.APP_NAME) },
-    to: email,
-    replyTo,
-    subject: mail.subject,
-    text: mail.text,
-    html: mail.html,
-    headers: {
-      "Auto-Submitted": "auto-replied",
-      "X-Entity-Ref-ID": job.submissionId,
-      ...(blockUrl && blockUrl.startsWith("https://")
-        ? { "List-Unsubscribe": `<${blockUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" }
-        : {}),
-    },
-  });
-
   if (result.ok) {
     try {
       await env.DB.batch([
@@ -334,6 +287,46 @@ export async function handleAutorespondJob(env: Env, job: Extract<Job, { t: "aut
   // Temporary failure: hand the claim back (stale) so the retry can take it at once.
   await env.DB.prepare(`UPDATE autoresponder_sends SET created_at = 0 WHERE id = ?1 AND status = 'claimed'`).bind(claimId).run();
   return { retryAfterSeconds: 60 * attempts };
+}
+
+/** Build the autoresponse and hand it to the mail service. */
+async function sendAutoresponse(env: Env, job: Extract<Job, { t: "autorespond" }>, row: Row, email: string, subject: string): Promise<SendResult> {
+  // Reply-To only if it is still one of the owner's verified, deliverable linked emails.
+  let replyTo: string | undefined;
+  if (row.ar_reply_to) {
+    const ok = await env.DB.prepare(
+      `SELECT 1 AS x FROM recipient_addresses a WHERE a.owner_id = ?1 AND a.email = ?2 AND ${DELIVERABLE_SQL}`,
+    )
+      .bind(row.owner_id, row.ar_reply_to)
+      .first();
+    if (ok && looksLikeEmail(row.ar_reply_to)) replyTo = row.ar_reply_to;
+  }
+
+  const origin = emailLinkOrigin(env, job.origin ?? null);
+  const blockUrl = origin ? await autoresponderBlockUrl(env, origin, job.formId, email) : null;
+  const mail = autoresponseEmail({
+    appName: env.APP_NAME,
+    subject,
+    intro: row.ar_message,
+    formName: autoresponderTextProblem(row.form_name) ? null : row.form_name,
+    siteHost: siteHostOf(row.website),
+    blockUrl,
+  });
+  return sendEmail(env, {
+    from: { email: env.MAIL_FROM, name: senderDisplayName(row.ar_from_name, row.from_name, env.APP_NAME) },
+    to: email,
+    replyTo,
+    subject: mail.subject,
+    text: mail.text,
+    html: mail.html,
+    headers: {
+      "Auto-Submitted": "auto-replied",
+      "X-Entity-Ref-ID": job.submissionId,
+      ...(blockUrl && blockUrl.startsWith("https://")
+        ? { "List-Unsubscribe": `<${blockUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" }
+        : {}),
+    },
+  });
 }
 
 /**

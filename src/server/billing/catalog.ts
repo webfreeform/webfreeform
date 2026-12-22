@@ -53,5 +53,3 @@ export const CATALOG: readonly CatalogItem[] = [
     description: "WebfreeForm Agency: 50,000 form submissions a month, 20 recipients per form, a team of 20. Billed yearly. Cancel anytime.",
   },
 ];
-
-export const catalogItem = (plan: string, interval: string) => CATALOG.find((c) => c.plan === plan && c.interval === interval);

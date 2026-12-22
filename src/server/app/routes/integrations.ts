@@ -1,12 +1,10 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { Env } from "../../env";
-import { newId } from "../../ids";
 import { isIntegrationAvailable } from "../../integrations/availability";
 import { disableIntegration, isPending, sendTestDelivery } from "../../integrations/deliver";
 import { discordDisplay } from "../../integrations/discord";
 import { getAccessToken, GoogleAuthRevoked, googleRedirectUri, revokeGoogleToken, startGoogleConnect, dropAccessToken } from "../../integrations/google-oauth";
-import { checkOutboundUrl } from "../../integrations/outbound";
 import { createSpreadsheet, formatDisplay, prepareSpreadsheet, sheetsFormat, spreadsheetMeta, spreadsheetUrl, type SheetsFormat } from "../../integrations/sheets";
 import { slackDisplay } from "../../integrations/slack";
 import {
@@ -31,7 +29,6 @@ import {
   createUrlIntegration,
   gateIntegration,
   insertIntegration,
-  NOT_AVAILABLE,
   webhookUrlOrThrow,
 } from "../../integrations/create";
 import { AppError, bad, notFound } from "../errors";

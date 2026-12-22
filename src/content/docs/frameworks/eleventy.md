@@ -171,7 +171,7 @@ Preview deployments use their own hostnames. Add the preview host to allowed dom
 - It works on `localhost` but not when deployed. Add the live domain to **Allowed domains**.
 - The redirect is ignored. `site.url` must use the same host as the page, including `www.` if your site uses it, and it must start with `https://`.
 - `Missing access_key. Add a hidden access_key field to your form.` The data file is outside your input directory, or the property name doesn't match. View the built HTML to check the value.
-- `429 Too many requests`. One visitor sent more than 20 posts in a minute (then blocked for an hour), the form got more than 60 in a minute, or the account reached its monthly limit. See [pricing](/pricing).
+- `429 Too many requests`. One visitor sent more than 20 posts in a minute (and is blocked for an hour if they keep going), the form got more than 120 in a minute, or the account reached its monthly limit. See [pricing](/pricing).
 - The email went to junk. Mark it as not spam and add the sender to your contacts. See [contact form emails going to spam](/docs/help/emails-in-spam).
 
 Every error message is listed in the [submit API reference](/docs/reference/submit-api#errors).

@@ -140,7 +140,7 @@ export default function FormLayout() {
               This form is paused and rejects new submissions. Resume it in Settings → General.
             </p>
           )}
-          {form.recipients.filter((r) => r.verified).length === 0 && (
+          {!form.recipients.some((r) => r.status === "verified") && (
             <p className={BANNER} role="status">
               No verified recipient: submissions are stored but nobody is emailed. Pick one in Settings → Recipients.
             </p>
@@ -161,7 +161,8 @@ export default function FormLayout() {
               submissions.
             </p>
           ) : (
-            <Suspense fallback={<LoadingCard />}>
+            // Keyed by form: every tab starts clean on the next form instead of carrying over what was typed or chosen here.
+            <Suspense key={id} fallback={<LoadingCard />}>
               <Outlet context={{ form }} />
             </Suspense>
           )}

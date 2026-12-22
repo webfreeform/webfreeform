@@ -63,14 +63,14 @@ describe("expires_at at ingest", () => {
 describe("retention purge", () => {
   const now = 100 * DAY;
 
-  it("deletes only expired rows, recounts the form, and is idempotent", async () => {
+  it("deletes only expired rows, takes them off the badges, and is idempotent", async () => {
     const { db, env } = setup();
     const { user, form } = seedOwner(db);
     insertSubmission(db, { id: "sub_old", form, owner: user, createdAt: now - 40 * DAY, expiresAt: now - 10 * DAY });
     insertSubmission(db, { id: "sub_oldspam", form, owner: user, createdAt: now - 8 * DAY, spam: true, expiresAt: now - DAY });
     insertSubmission(db, { id: "sub_new", form, owner: user, createdAt: now - DAY, expiresAt: now + 29 * DAY });
     insertSubmission(db, { id: "sub_forever", form, owner: user, createdAt: now - 400 * DAY, expiresAt: null });
-    db.exec(`UPDATE forms SET submission_count = 99, spam_count = 99`); // drifted counters get corrected too
+    expect(db.prepare(`SELECT submission_count AS s, spam_count AS p FROM forms`).get()).toEqual({ s: 3, p: 1 });
 
     const r = await purgeExpiredSubmissions(env, now);
     expect(r.deleted).toBe(2);

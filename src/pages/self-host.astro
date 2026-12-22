@@ -193,7 +193,7 @@ const jsonLd = [
   </p>
   <h3>Before The Visitor's Answer</h3>
   <ol>
-    <li><strong>IP check.</strong> The Worker on api.&lt;your domain&gt; receives POST /submit. It hashes the visitor's IP address with your SECRET_KEY and checks the per-IP rate limit. An IP that trips it is blocked for an hour.</li>
+    <li><strong>IP check.</strong> The Worker on api.&lt;your domain&gt; receives POST /submit. It hashes the visitor's IP address with your SECRET_KEY and checks the per-IP rate limit. An IP that goes over it again within 10 minutes is blocked for an hour.</li>
     <li><strong>Key and settings.</strong> It reads the fields, checks that the access key is a UUID, applies the per-key rate limit and loads the form's settings, from KV where possible and from D1 otherwise.</li>
     <li><strong>Spam and limits.</strong> It checks the allowed domains, drops honeypot hits, checks the monthly limit, verifies the captcha if the form has one, and runs the content filter.</li>
     <li><strong>Queued, then answered.</strong> It puts the submission on the wff-jobs queue and only then answers the visitor, with a redirect or a JSON reply.</li>

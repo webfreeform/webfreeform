@@ -143,7 +143,9 @@ How it works:
 
 The form doesn't need `enctype="multipart/form-data"` for this, and it works with plain posts and with `fetch`. If the visitor tries to send the form while a file is still uploading, the script stops the submit and asks them to wait. Files uploaded but never sent with a form are deleted after an hour.
 
-The script also adds a hidden `_t` field with the time between the page loading and the form being sent, which the strict [spam filter](/docs/features/spam-protection) uses, and it resets itself when a visitor comes back to the page with the back button.
+The script also adds a hidden `_t` field with the time between the page loading and the form being sent, which the strict [spam filter](/docs/features/spam-protection) uses, and it resets itself when a visitor comes back to the page with the back button. Calling `form.reset()` after a successful `fetch` also clears that form's file list and captcha.
+
+If your site changes pages without a full reload, call `window.WebfreeForm.init()` after each change so the script finds the new forms.
 
 ## Load A Captcha With The Client Script
 

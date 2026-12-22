@@ -34,8 +34,8 @@ export function AutoresponderSection({ form, icon }: { form: FormDetail; icon: R
     replyTo: ar.replyTo ?? NONE,
     cap: ar.dailyCap ? String(ar.dailyCap) : "",
   });
-  const [d, set] = useDraft(initial, [form]);
   const i = initial();
+  const [d, set, sent] = useDraft(i);
   const patch = (): SettingsPatch["autoresponder"] => {
     const p: NonNullable<SettingsPatch["autoresponder"]> = {};
     if (d.subject !== i.subject) p.subject = d.subject.trim() || null;
@@ -57,7 +57,7 @@ export function AutoresponderSection({ form, icon }: { form: FormDetail; icon: R
       title="Autoresponder"
       badge={limits && !limits.enabled ? <ProTag /> : undefined}
       description="Send the person who filled in the form a short confirmation. It goes to the address in the form's email field."
-      onSubmit={() => save.mutate({ autoresponder: patch() })}
+      onSubmit={() => save.mutate({ autoresponder: patch() }, sent())}
       footer={<SaveButton pending={save.isPending} dirty={dirty} />}
     >
       <ToggleRow

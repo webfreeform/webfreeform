@@ -119,24 +119,24 @@ Command-line tests are fine for checking your setup. For production traffic, sub
 | Body size (multipart) | 11 MB, so 10 MB of files plus the text fields | `413 Request body is too large.` |
 | Files per submission | 5, 10 MB in total | `400 Too many files. Send at most 5.` or `413 The files are too large. Send at most 10 MB in total.` |
 | Fields after removing reserved ones | at least 1, or at least one file | `400 The form has no fields to send.` |
-| `subject` | 200 characters, one line | Truncated; line breaks replaced by spaces. |
+| `subject` | 200 characters, one line | Truncated; line breaks replaced by spaces. The email's subject line uses the first 150. |
 | `from_name` | 80 characters, one line | Truncated; line breaks replaced by spaces. |
 
 ## Rate Limits And The Monthly Limit
 
 | Limit | Value | Response |
 |---|---|---|
-| Per IP address | 20 requests a minute. Tripping it blocks that IP for one hour. | `429`, `Retry-After: 60` |
-| Per access key | 60 requests a minute | `429`, `Retry-After: 60` |
+| Per IP address | 20 requests a minute. Going over it again within 10 minutes blocks that IP for one hour. | `429`, `Retry-After: 60`, or `3600` when blocked |
+| Per access key | 120 requests a minute | `429`, `Retry-After: 60` |
 | Monthly submissions | 500 a month on Free, across all the account's forms | `429`, `Retry-After` in seconds until the 1st of next month (UTC) |
 
-Rate limits are counted per Cloudflare location, so they are approximate. They exist to stop floods and scripted abuse; a real visitor sending one message never comes close. While an IP is blocked, every request from it gets the same 429 for the rest of the hour, and Retry-After still says 60, so a client that retries every minute will keep seeing 429 until the block ends.
+Rate limits are counted per Cloudflare location, so they are approximate. They exist to stop floods and scripted abuse; a real visitor sending one message never comes close. While an IP is blocked, every request from it gets the same 429 with `Retry-After: 3600`, the length of a whole block.
 
 The monthly count includes accepted submissions only: spam and honeypot hits don't count. We email the account owner when usage reaches 80% and 100%. Because counting happens just after a submission is queued, a burst can go a few submissions over the limit before it applies. If you upgrade or your limit is raised, the endpoint accepts submissions again straight away. See [pricing](/pricing) for each plan's allowance.
 
-Over the monthly limit, a JSON request gets the usual error shape. A plain HTML form post gets a short HTML page with the same message and status 429, with a link back to the form when the browser sent a Referer.
+With any 429, a JSON request gets the usual error shape. A plain HTML form post gets a short HTML page that says the message was not sent, with a link back to the form when the browser sent a Referer.
 
-Browsers don't expose Retry-After to scripts on other sites, so front-end code should treat any 429 as "try later" without reading the header. Server-side clients can read it normally.
+Retry-After is exposed to cross-origin requests, so a script on your page can read it with `response.headers.get("Retry-After")`.
 
 ## Responses
 
@@ -181,7 +181,7 @@ For a honeypot hit, the JSON data object is empty. Answering bots with a success
 
 ### Errors
 
-Every error is JSON, whatever the request format, except the monthly-limit page described above:
+Every error is JSON, whatever the request format, except the HTML page a plain form post gets with a 429:
 
 ```json
 { "success": false, "message": "..." }
@@ -237,7 +237,7 @@ The messages are written for the person filling in the form, so a client can sho
 
 ### Retrying
 
-Retry a 500 or a network failure once or twice with a pause. Retry a rate-limit 429 after a minute at the earliest. Don't retry 400, 403 or 413 without changing the request: the same input will fail the same way. A successful response is final, so never retry after a 200 or 303, or the message arrives twice.
+Retry a 500 or a network failure once or twice with a pause. Retry a rate-limit 429 after the number of seconds in Retry-After. Don't retry 400, 403 or 413 without changing the request: the same input will fail the same way. A successful response is final, so never retry after a 200 or 303, or the message arrives twice.
 
 ## CORS
 
@@ -245,9 +245,10 @@ Retry a 500 or a network failure once or twice with a pause. Retry a rate-limit 
 |---|---|
 | `Access-Control-Allow-Origin` | `*` |
 | `Access-Control-Allow-Methods` | `POST, OPTIONS` |
+| `Access-Control-Expose-Headers` | `Retry-After` |
 | `Access-Control-Max-Age` | `86400` (preflight cached for a day) |
 
-Requested headers such as Content-Type and Accept are allowed in preflight. Credentials (cookies) are not supported and not needed. No Access-Control-Expose-Headers header is sent, so scripts can read the status and JSON body but not Retry-After.
+Requested headers such as Content-Type and Accept are allowed in preflight. Credentials (cookies) are not supported and not needed. Scripts can read the status, the JSON body and Retry-After.
 
 CORS and allowed domains do different jobs. CORS lets any site's JavaScript read our answer; the allowed domains list decides whether we accept the submission. A request from a site that isn't on the list gets a readable 403, which makes the problem easy to spot while testing.
 

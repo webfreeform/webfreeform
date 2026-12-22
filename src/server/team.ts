@@ -351,19 +351,17 @@ export async function acceptInvite(env: Env, user: SessionUser, token: unknown, 
     if (seats.members >= team.maxMembers) throw new AppError(409, "This team is full. Ask the owner to make room.");
   }
 
-  // Single use: only the request that flips accepted_at adds the member.
-  const claim = await env.DB.prepare(
-    `UPDATE workspace_invites SET accepted_at = ?2 WHERE id = ?1 AND accepted_at IS NULL AND revoked_at IS NULL RETURNING id`,
-  )
-    .bind(inv.id, now)
-    .first();
-  if (!claim) throw new AppError(410, "This invite has already been used.");
-  await env.DB.prepare(
-    `INSERT INTO workspace_members (owner_id, user_id, role, invited_by, created_at) VALUES (?1, ?2, ?3, ?4, ?5)
-     ON CONFLICT(owner_id, user_id) DO NOTHING`,
-  )
-    .bind(inv.owner_id, user.id, inv.role === "admin" ? "admin" : "member", inv.invited_by, now)
-    .run();
+  // Single use, in one transaction: the member is added by the invite that is still open, then the invite closes. If
+  // anything fails, neither happens and the link still works.
+  const open = `FROM workspace_invites WHERE id = ?1 AND accepted_at IS NULL AND revoked_at IS NULL`;
+  const [, closed] = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO workspace_members (owner_id, user_id, role, invited_by, created_at) SELECT ?2, ?3, ?4, ?5, ?6 ${open}
+       ON CONFLICT(owner_id, user_id) DO NOTHING`,
+    ).bind(inv.id, inv.owner_id, user.id, inv.role === "admin" ? "admin" : "member", inv.invited_by, now),
+    env.DB.prepare(`UPDATE workspace_invites SET accepted_at = ?2 WHERE id = ?1 AND accepted_at IS NULL AND revoked_at IS NULL`).bind(inv.id, now),
+  ]);
+  if (!closed!.meta.changes) throw new AppError(410, "This invite has already been used.");
   return { ownerId: inv.owner_id };
 }
 

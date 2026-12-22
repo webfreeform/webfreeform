@@ -1,6 +1,7 @@
 import type { ApiKeyAuth } from "../apikeys";
 import type { Env } from "../env";
 import type { LeadStatus, V1Form, V1Submission } from "../app/types";
+import { idAt } from "../ids";
 import { likePattern } from "../app/submissions";
 import { parseSourceMeta } from "../source";
 import { listSubmissionAttachments } from "../uploads";
@@ -141,37 +142,44 @@ export async function v1ListSubmissions(env: Env, k: ApiKeyAuth, q: ListQuery, o
     }
   }
 
-  const spam = q.includeSpam ? 1 : 0;
-  const cursor = q.cursor ?? "sub_~";
-  const filters = `s.owner_id = ?1 AND f.owner_id = ?1 AND f.deleted_at IS NULL AND (?7 = 1 OR s.is_spam = 0)
-        AND (s.expires_at IS NULL OR s.expires_at > ?2)
-        AND (?3 IS NULL OR s.form_id = ?3)
-        AND (?4 IS NULL OR s.form_id IN (SELECT value FROM json_each(?4)))
-        AND (?8 IS NULL OR s.created_at >= ?8) AND (?9 IS NULL OR s.created_at <= ?9)
-        AND s.id < ?5`;
-  const params = [k.ownerId, now, q.formId ?? null, formFilter(k), cursor, limit + 1, spam, q.since ?? null, q.until ?? null];
+  // Written out per case (no "?3 IS NULL OR ..."), so each folder is one index range that stops at the limit instead of
+  // a read of the whole account. "+" keeps the other column a plain check for the same reason.
+  const params: unknown[] = [];
+  const p = (v: unknown) => `?${params.push(v)}`;
+  const owner = p(k.ownerId);
+  const scope = q.formId ? `s.form_id = ${p(q.formId)} AND +s.owner_id = ${owner}` : `s.owner_id = ${owner}`;
+  // Submission ids are time-ordered, so the time bounds are id bounds.
+  const upper = [q.cursor ?? "sub_~", ...(q.until !== undefined ? [idAt("sub", q.until + 1)] : [])].sort()[0]!;
+  const range = `s.id < ${p(upper)}${q.since !== undefined ? ` AND s.id >= ${p(idAt("sub", q.since))}` : ""}`;
+  const keyForms = formFilter(k);
+  const checks = `+f.owner_id = ${owner} AND f.deleted_at IS NULL AND (s.expires_at IS NULL OR s.expires_at > ${p(now)})${
+    keyForms ? ` AND +s.form_id IN (SELECT value FROM json_each(${p(keyForms)}))` : ""
+  }`;
+  const max = p(limit + 1);
+  /** The newest `n` rows of each folder asked for, then the newest `n` of those. */
+  const newest = (cols: string, from: string, where: string, n: string) => {
+    const folder = (spam: 0 | 1) => `SELECT * FROM (SELECT ${cols} FROM ${from} WHERE ${scope} AND s.is_spam = ${spam} AND ${range}${where} ORDER BY s.id DESC LIMIT ${n})`;
+    return q.includeSpam ? `SELECT * FROM (${folder(0)} UNION ALL ${folder(1)}) ORDER BY id DESC LIMIT ${n}` : folder(0);
+  };
+  const joined = "submissions s JOIN forms f ON f.id = s.form_id";
 
   let results: SubRow[];
   let nextCursor: string | null = null;
   let hasMore = false;
   if (!pattern) {
-    results = (
-      await env.DB.prepare(`SELECT ${SUB_COLS} FROM submissions s JOIN forms f ON f.id = s.form_id WHERE ${filters} ORDER BY s.id DESC LIMIT ?6`)
-        .bind(...params)
-        .all<SubRow>()
-    ).results;
+    results = (await env.DB.prepare(newest(SUB_COLS, joined, ` AND ${checks}`, max)).bind(...params).all<SubRow>()).results;
   } else {
-    const window = `SELECT seq FROM submissions WHERE form_id = ?3 AND (?7 = 1 OR is_spam = 0) AND id < ?5 ORDER BY id DESC LIMIT ?11`;
+    const window = newest("s.seq, s.id", "submissions s", "", p(SEARCH_WINDOW));
+    const like = p(pattern);
     const [found, win] = await env.DB.batch<Record<string, unknown>>([
       env.DB.prepare(
-        `SELECT ${SUB_COLS} FROM submissions s JOIN forms f ON f.id = s.form_id
-          WHERE s.seq IN (${window}) AND ${filters}
-            AND (s.fields LIKE ?10 ESCAPE '\\' OR s.email LIKE ?10 ESCAPE '\\' OR s.subject LIKE ?10 ESCAPE '\\')
-          ORDER BY s.id DESC LIMIT ?6`,
-      ).bind(...params, pattern, SEARCH_WINDOW),
-      env.DB.prepare(
-        `SELECT min(id) AS min_id, count(*) AS n FROM (SELECT id FROM submissions WHERE form_id = ?1 AND (?2 = 1 OR is_spam = 0) AND id < ?3 ORDER BY id DESC LIMIT ?4)`,
-      ).bind(q.formId, spam, cursor, SEARCH_WINDOW),
+        `SELECT ${SUB_COLS} FROM ${joined}
+          WHERE s.seq IN (SELECT seq FROM (${window})) AND ${checks}
+            AND (s.fields LIKE ${like} ESCAPE '\\' OR s.email LIKE ${like} ESCAPE '\\' OR s.subject LIKE ${like} ESCAPE '\\')
+          ORDER BY s.id DESC LIMIT ${max}`,
+      ).bind(...params),
+      // The same bound values as above, so this names the last one too (D1 refuses values a query doesn't use).
+      env.DB.prepare(`SELECT min(id) AS min_id, count(*) AS n FROM (${window}) WHERE ${like} IS NOT NULL`).bind(...params),
     ]);
     results = found!.results as unknown as SubRow[];
     const w = win!.results[0] as { min_id: string | null; n: number } | undefined;

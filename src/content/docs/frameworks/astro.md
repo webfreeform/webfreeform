@@ -211,7 +211,7 @@ Preview deployments run on other hostnames, such as `my-site.pages.dev` or a Net
 
 - The browser console shows a CORS error. The submit endpoint allows every origin, so a real CORS failure is rare. Check that the URL is exactly `https://api.webfreeform.com/submit`, that an ad blocker isn't blocking it, and that your own Content-Security-Policy lists `https://api.webfreeform.com` under `connect-src` (for `fetch`) and `form-action` (for normal posts).
 - It works on localhost but not on the live site. The live domain is missing from **Allowed domains**. The reply is `403 This website is not allowed to use this form. Add it to the form's allowed domains.`
-- `429 Too many requests`. One visitor sent more than 20 posts in a minute and is blocked for an hour, the form got more than 60 in a minute, or the account used its monthly submissions. Repeated test runs can trip the first one.
+- `429 Too many requests`. One visitor sent more than 20 posts in a minute (and is blocked for an hour if they keep going), the form got more than 120 in a minute, or the account used its monthly submissions. Repeated test runs can trip the first one.
 - `Missing access_key`. The hidden input is missing or empty. Check that `.env` is loaded, then restart `astro dev` after changing it.
 - `fetch` returns HTML. The `Accept: application/json` header is missing, so the request got a redirect and `fetch` followed it.
 - The email went to spam. Mark it as not spam and add the sender to your contacts. See [contact form emails going to spam](/docs/help/emails-in-spam).

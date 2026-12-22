@@ -1,5 +1,5 @@
 import type { Env } from "../env";
-import { newId } from "../ids";
+import { idAt, newId } from "../ids";
 import { LIMITS, looksLikeEmail, oneLine, RESERVED } from "../parse";
 import { AppError, bad, notFound } from "./errors";
 import { featureLimits, type TeamRole } from "./features";
@@ -23,20 +23,12 @@ const NOTE_ID_RE = /^note_[0-9A-Z]{26}$/;
 const USER_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const DAY = 86_400_000;
 
-const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /**
- * Submission ids are ULIDs of their arrival time (ids.ts), so a date range is an id range: 'sub_' + the 10-character
- * time part sorts before every id of that millisecond and after every earlier one. Keeps date filters on the index.
+ * SQL: the submissions named in ?3 (a JSON array of ids) that sit under form ?1 of owner ?2. One bound value whatever
+ * the number of ids (D1 allows 100 per query), and the "+" keeps the form and owner as plain checks: without it
+ * SQLite reads every row of the form to find these few.
  */
-export function idAtTime(ms: number): string {
-  let t = Math.max(0, Math.min(Math.floor(ms), 2 ** 48 - 1));
-  let time = "";
-  for (let i = 0; i < 10; i++) {
-    time = CROCKFORD[t % 32] + time;
-    t = Math.floor(t / 32);
-  }
-  return `sub_${time}`;
-}
+export const PICKED_SQL = `+form_id = ?1 AND +owner_id = ?2 AND id IN (SELECT value FROM json_each(?3))`;
 
 async function planOf(env: Env, ownerId: string) {
   const row = await env.DB.prepare(`SELECT plan FROM users WHERE id = ?1`).bind(ownerId).first<{ plan: string | null }>();
@@ -60,15 +52,14 @@ export async function setFlags(env: Env, ownerId: string, formId: string, ids: s
   if (list.length === 0) return { changed: 0 };
   if (patch.starred === undefined && patch.archived === undefined && patch.read === undefined) throw bad("Nothing to change.");
   const b = (v: boolean | undefined) => (v === undefined ? null : v ? 1 : 0);
-  const ph = list.map((_, i) => `?${i + 7}`).join(",");
   const { results } = await env.DB.prepare(
     `UPDATE submissions
-        SET is_starred = COALESCE(?3, is_starred),
-            archived_at = CASE WHEN ?4 IS NULL THEN archived_at WHEN ?4 = 1 THEN COALESCE(archived_at, ?6) ELSE NULL END,
-            is_read = COALESCE(?5, is_read)
-      WHERE form_id = ?1 AND owner_id = ?2 AND id IN (${ph}) RETURNING id`,
+        SET is_starred = COALESCE(?4, is_starred),
+            archived_at = CASE WHEN ?5 IS NULL THEN archived_at WHEN ?5 = 1 THEN COALESCE(archived_at, ?7) ELSE NULL END,
+            is_read = COALESCE(?6, is_read)
+      WHERE ${PICKED_SQL} RETURNING id`,
   )
-    .bind(formId, ownerId, b(patch.starred), b(patch.archived), b(patch.read), now, ...list)
+    .bind(formId, ownerId, JSON.stringify(list), b(patch.starred), b(patch.archived), b(patch.read), now)
     .all<{ id: string }>();
   return { changed: results.length };
 }
@@ -296,7 +287,7 @@ export async function getInsights(env: Env, ownerId: string, formId: string, tzO
   const off = Math.max(-840, Math.min(840, Math.round(tzOffsetMin))) * 60_000;
   const today = Math.floor((now + off) / DAY);
   const firstDay = today - (INSIGHTS_DAYS - 1);
-  const lower = idAtTime(firstDay * DAY - off);
+  const lower = idAt("sub", firstDay * DAY - off);
   const src = `lower(COALESCE(json_extract(source_meta, '$.utm_source'), json_extract(source_meta, '$.referrer_host')))`;
   const [clean, spam] = await env.DB.batch<Record<string, unknown>>([
     env.DB.prepare(

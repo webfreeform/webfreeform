@@ -17,6 +17,7 @@ import {
   analyticsId,
   secureSpaResponse,
 } from "./server/headers";
+import { retryRenewalsOfDeletedAccounts } from "./server/billing";
 import { purgeDeletedData } from "./server/purge";
 import { sendFinalNotices } from "./server/deletedForms";
 import { runWatch } from "./server/watch";
@@ -29,7 +30,7 @@ import { runMonthlyReports } from "./server/reports";
 import { scheduleDigests } from "./server/notifications/digest";
 import { purgeExpiredUploads } from "./server/uploads";
 import { uploadRoutes } from "./server/uploads/routes";
-import { ulid } from "./server/ids";
+import { idAt } from "./server/ids";
 import { v1Routes } from "./server/v1/routes";
 import { mcpRoutes } from "./server/mcp/routes";
 import { oauthHousekeeping } from "./server/oauth/core";
@@ -189,69 +190,66 @@ export default {
   },
   async scheduled(_controller: ScheduledController, env: Env) {
     if (isDev(env)) await ensureDevMigrations(env);
-    // Housekeeping: drop expired one-time tokens and sessions.
-    // Our email_tokens use epoch ms; Better Auth's tables store ISO text dates and ms in rate_limits.
     const now = Date.now();
-    const iso = new Date(now).toISOString();
-    await env.DB.batch([
-      env.DB.prepare(`DELETE FROM email_tokens WHERE expires_at < ?1`).bind(now),
-      env.DB.prepare(`DELETE FROM sessions WHERE expires_at < ?1`).bind(iso),
-      env.DB.prepare(`DELETE FROM verifications WHERE expires_at < ?1`).bind(iso),
-      env.DB.prepare(`DELETE FROM rate_limits WHERE last_request < ?1`).bind(now - 86_400_000),
-      // The verification-email log only needs its longest window (30 days, src/server/recipients).
-      env.DB.prepare(`DELETE FROM verification_sends WHERE created_at < ?1`).bind(now - 31 * 86_400_000),
-      // Feature-parity housekeeping: one-time setup codes, the autoresponder cap log (longest window 24 h),
-      // finished invites, and delivery-log metadata after 90 days (ids are time-ordered ULIDs).
-      env.DB.prepare(`DELETE FROM link_codes WHERE expires_at < ?1`).bind(now - 86_400_000),
-      env.DB.prepare(`DELETE FROM autoresponder_sends WHERE created_at < ?1`).bind(now - 7 * 86_400_000),
-      env.DB.prepare(`DELETE FROM workspace_invites WHERE expires_at < ?1`).bind(now - 30 * 86_400_000),
-      env.DB.prepare(`DELETE FROM deliveries WHERE id < ?1`).bind(`dlv_${ulid(now - 90 * 86_400_000).slice(0, 10)}`),
-      // W1-D: daily digest claims only matter for a few days (window carry-over is at most 3 days).
-      env.DB.prepare(`DELETE FROM digest_runs WHERE created_at < ?1`).bind(now - 35 * 86_400_000),
-      // Billing: Dodo retries a webhook for a few days at most, so a month of delivery ids is plenty for dedupe.
-      env.DB.prepare(`DELETE FROM billing_events WHERE received_at < ?1`).bind(now - 31 * 86_400_000),
-    ]);
-    // MCP OAuth: finished requests, dead tokens, connections with no usable refresh token, never-used clients.
-    try {
-      await oauthHousekeeping(env, now);
-    } catch (err) {
-      console.error("OAuth housekeeping failed", err instanceof Error ? err.message : String(err));
+    // Each step on its own: one that fails is logged and tried again in 5 minutes, and never holds up the others.
+    const step = async (name: string, run: () => Promise<object | void>, worthLogging: (r: Record<string, number>) => boolean = () => false) => {
+      try {
+        const r = (await run()) as Record<string, number> | undefined;
+        if (r && worthLogging(r)) console.log(name, JSON.stringify(r)); // counts only, no ids
+      } catch (err) {
+        console.error(`cron: ${name} failed`, err instanceof Error ? err.message : String(err));
+      }
+    };
+    // Expired tokens and log rows, once an hour: every reader checks the expiry itself, and some of these read a whole table.
+    if (new Date(now).getUTCMinutes() < 5) {
+      await step("housekeeping", () => dropExpiredRows(env, now));
+      // MCP OAuth: finished requests, dead tokens, connections with no usable refresh token, never-used clients.
+      await step("OAuth housekeeping", () => oauthHousekeeping(env, now));
     }
     // Retention: delete submissions past expires_at. Bounded (a few batches of 500 per 5-minute run) and idempotent.
-    const purged = await purgeExpiredSubmissions(env, now);
-    if (purged.deleted || purged.corrected) console.log("retention purge", JSON.stringify(purged));
-    // Deleted accounts and forms: hard delete after the 30-day grace period. Bounded (25 accounts, 50 forms and
-    // 2,000 child rows per run) and idempotent, so a partial run resumes on the next one. Counts only, no ids.
-    const removed = await purgeDeletedData(env, now);
-    if (removed.users || removed.forms || removed.submissions) console.log("deleted data purge", JSON.stringify(removed));
+    await step("retention purge", () => purgeExpiredSubmissions(env, now), (r) => !!(r.deleted || r.corrected));
+    // Deleted accounts Dodo still charges, then the hard delete after the 30-day grace period. Bounded (25 accounts,
+    // 50 forms and 2,000 child rows per run) and idempotent, so a partial run resumes on the next one.
+    await step("renewals of deleted accounts", () => retryRenewalsOfDeletedAccounts(env), (r) => r.stopped > 0);
+    await step("deleted data purge", () => purgeDeletedData(env, now), (r) => !!(r.users || r.forms || r.submissions));
     // Deleted forms a website still uses: one last email a few days before the purge (src/server/deletedForms.ts),
     // and once a day the check of the keys this site depends on (src/server/watch.ts).
-    try {
-      const notices = await sendFinalNotices(env, now);
-      if (notices.sent) console.log("deleted form final notices", JSON.stringify(notices));
-    } catch (err) {
-      console.error("Final notices failed", err instanceof Error ? err.message : String(err));
-    }
-    try {
-      const watch = await runWatch(env, now);
-      if (watch.problems) console.log("watched form keys", JSON.stringify(watch));
-    } catch (err) {
-      console.error("Watching form keys failed", err instanceof Error ? err.message : String(err));
-    }
+    await step("deleted form final notices", () => sendFinalNotices(env, now), (r) => r.sent > 0);
+    await step("watched form keys", () => runWatch(env, now), (r) => r.problems > 0);
     // Files of deleted submissions and abandoned uploads (src/server/uploads), then monthly reports (src/server/reports.ts).
-    const files = await purgeExpiredUploads(env, now);
-    if (files.deleted) console.log("upload purge", JSON.stringify(files));
-    const reports = await runMonthlyReports(env, now);
-    if (reports.sent) console.log("monthly reports", JSON.stringify(reports));
+    await step("upload purge", () => purgeExpiredUploads(env, now), (r) => r.deleted > 0);
+    await step("monthly reports", () => runMonthlyReports(env, now), (r) => r.sent > 0);
     // W1-D daily digests: schedule today's due ones (bounded, one per recipient per day) and re-enqueue lost jobs.
-    try {
-      const digests = await scheduleDigests(env, now);
-      if (digests.scheduled || digests.requeued) console.log("daily digests", JSON.stringify(digests));
-    } catch (err) {
-      console.error("Scheduling digests failed", err instanceof Error ? err.message : String(err));
-    }
+    await step("daily digests", () => scheduleDigests(env, now), (r) => !!(r.scheduled || r.requeued));
   },
 };
+
+/**
+ * Expired one-time tokens, sessions and log rows. Our email_tokens use epoch ms; Better Auth's tables store ISO text
+ * dates, and ms in rate_limits.
+ */
+async function dropExpiredRows(env: Env, now: number) {
+  const iso = new Date(now).toISOString();
+  const idBefore = (prefix: string, days: number) => idAt(prefix, now - days * 86_400_000);
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM email_tokens WHERE expires_at < ?1`).bind(now),
+    env.DB.prepare(`DELETE FROM sessions WHERE expires_at < ?1`).bind(iso),
+    env.DB.prepare(`DELETE FROM verifications WHERE expires_at < ?1`).bind(iso),
+    env.DB.prepare(`DELETE FROM rate_limits WHERE last_request < ?1`).bind(now - 86_400_000),
+    // The verification-email log only needs its longest window (30 days, src/server/recipients).
+    env.DB.prepare(`DELETE FROM verification_sends WHERE id < ?1`).bind(idBefore("vs", 31)),
+    // Feature-parity housekeeping: one-time setup codes, the autoresponder cap log (longest window 24 h),
+    // finished invites, and delivery-log metadata after 90 days.
+    env.DB.prepare(`DELETE FROM link_codes WHERE expires_at < ?1`).bind(now - 86_400_000),
+    env.DB.prepare(`DELETE FROM autoresponder_sends WHERE id < ?1`).bind(idBefore("ars", 7)),
+    env.DB.prepare(`DELETE FROM workspace_invites WHERE expires_at < ?1`).bind(now - 30 * 86_400_000),
+    env.DB.prepare(`DELETE FROM deliveries WHERE id < ?1`).bind(idBefore("dlv", 90)),
+    // W1-D: daily digest claims only matter for a few days (window carry-over is at most 3 days).
+    env.DB.prepare(`DELETE FROM digest_runs WHERE created_at < ?1`).bind(now - 35 * 86_400_000),
+    // Billing: Dodo retries a webhook for a few days at most, so a month of delivery ids is plenty for dedupe.
+    env.DB.prepare(`DELETE FROM billing_events WHERE received_at < ?1`).bind(now - 31 * 86_400_000),
+  ]);
+}
 
 function withBase(res: Response, prod: boolean, pathname: string, robots?: string): Response {
   if (res.status === 101) return res;

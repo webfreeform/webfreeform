@@ -20,7 +20,6 @@
  */
 
 import { labelledFields } from "./labels";
-export const CUSTOM_TEMPLATE_TOKENS = ["{{form_name}}", "{{submitted_at}}", "{{field:NAME}}", "{{fields_table}}", "{{dashboard_link}}"] as const;
 
 const escHtml = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);

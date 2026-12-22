@@ -16,8 +16,8 @@ export function ExtrasSection({ form, icon }: { form: FormDetail; icon: ReactNod
   const uploadsReady = me.data?.availability.uploads ?? true;
   const uploadsAllowed = uploads ? uploads.enabled : true;
   const initial = () => ({ uploads: form.settings.uploadsEnabled, webhook: form.settings.allowWebhookField });
-  const [d, set] = useDraft(initial, [form]);
   const i = initial();
+  const [d, set, sent] = useDraft(i);
   const patch = (): SettingsPatch => ({
     ...(d.uploads !== i.uploads ? { uploadsEnabled: d.uploads } : {}),
     ...(d.webhook !== i.webhook ? { allowWebhookField: d.webhook } : {}),
@@ -32,7 +32,7 @@ export function ExtrasSection({ form, icon }: { form: FormDetail; icon: ReactNod
       icon={icon}
       title="Files and fields"
       description="Optional fields your form can send. Both are off until you switch them on."
-      onSubmit={() => save.mutate(patch())}
+      onSubmit={() => save.mutate(patch(), sent())}
       footer={<SaveButton pending={save.isPending} dirty={dirty} />}
     >
       <ToggleRow

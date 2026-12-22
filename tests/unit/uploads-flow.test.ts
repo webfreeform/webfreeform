@@ -195,6 +195,18 @@ describe("/submit with files", () => {
     expect(s.fields).toEqual({ msg: "hi" });
   });
 
+  it("keeps the files of an accepted submission while the queue may still retry storing it", async () => {
+    const { call, env, db, objects } = setup();
+    const { body } = await getToken(call, "photo.png");
+    await call(new URL(body.url).pathname, { method: "POST", body: PNG });
+    await call("/submit", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ access_key: KEY, attachment: body.key, msg: "hi" }) });
+    await call("/submit", multipart({ access_key: KEY, name: "Ada" }, [{ name: "cv.pdf", bytes: PDF }]));
+    expect((await purgeExpiredUploads(env, Date.now() + 15 * 3_600_000)).deleted).toBe(0); // the last retry comes after about 14 hours
+    expect((await purgeExpiredUploads(env, Date.now() + 25 * 3_600_000)).deleted).toBe(2);
+    expect(objects.size).toBe(0);
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM uploads`).get()).toEqual({ n: 0 });
+  });
+
   it("ignores attachment ids of other forms or not yet uploaded", async () => {
     const { call, jobs } = setup();
     const { body } = await getToken(call, "photo.png"); // never uploaded
