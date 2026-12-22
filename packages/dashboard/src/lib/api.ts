@@ -31,6 +31,8 @@ import type {
   FormSummary,
   DeletedFormSummary,
   FormUsage,
+  FormSitesData,
+  AdminUser,
   RestoreFormResult,
   LinkedEmail,
   EmailFormsData,
@@ -170,12 +172,19 @@ export const api = {
     restore: (id: string) => call<{ form: RestoreFormResult }>("POST", `/api/app/forms/${enc(id)}/restore`),
     /** For the delete box: recent submissions and where they came from. */
     usage: (id: string) => call<{ usage: FormUsage }>("GET", `/api/app/forms/${enc(id)}/usage`),
+    /** Which websites the form is used on; allow = add to the allowed domains, review = "It's mine" / "Ignore". */
+    sites: (id: string) => call<FormSitesData>("GET", `/api/app/forms/${enc(id)}/sites`),
+    siteAction: (id: string, host: string, action: "allow" | "review") => call<FormSitesData>("POST", `/api/app/forms/${enc(id)}/sites`, { host, action }),
     /** fields / ids: optional subsets (export of selected fields and rows). CSV or JSON (same rules). */
     exportUrl: (id: string, view: "inbox" | "spam", opts: { fields?: string[]; ids?: string[] } = {}, format: "csv" | "json" = "csv") =>
       `/api/app/forms/${enc(id)}/export.${format}${q({ view, fields: opts.fields?.join(","), ids: opts.ids?.join(",") })}`,
     /** W1-C Insights card. tz: minutes east of UTC. */
     insights: (id: string, tz: number) => call<{ insights: FormInsights }>("GET", `/api/app/forms/${enc(id)}/insights${q({ tz: String(tz) })}`),
     reorder: (ids: string[]) => call<object>("PUT", "/api/app/forms/order", { ids }),
+  },
+  /** Only for the person who runs this instance; anyone else gets a 404. */
+  admin: {
+    users: () => call<{ users: AdminUser[]; total: number }>("GET", "/api/app/admin/users"),
   },
   submissions: {
     list: (formId: string, p: { view: "inbox" | "spam"; cursor?: string; q?: string } & SubmissionFilters) =>

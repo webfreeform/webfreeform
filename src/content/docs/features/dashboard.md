@@ -5,7 +5,7 @@ section: Features
 order: 4
 navTitle: Dashboard
 seoTitle: "Form Submissions Dashboard And Retention | WebfreeForm"
-updated: 2026-12-18
+updated: 2026-12-20
 ---
 
 The WebfreeForm form submissions dashboard is where you create forms, copy access keys and read everything people send you. Every accepted submission is stored there as well as emailed, so you can search it, star or archive it, add notes for your team, move it out of spam or export it to CSV or JSON until your plan's retention period ends.
@@ -41,10 +41,21 @@ New forms appear at the top until you change the order. To move a form, drag the
 
 Opening a form shows four tabs:
 
-1. **Setup** has the access key with a copy button, ready-to-paste code for your stack, and a **Send test submission** button that posts a sample through the real endpoint.
+1. **Setup** has the access key with a copy button, ready-to-paste code for your stack, a **Send test submission** button that posts a sample through the real endpoint, and the list of [websites that use the form](#where-a-form-is-used).
 2. **Settings** holds everything you can change about the form (covered below).
 3. **Submissions** is the inbox for that form.
 4. **Integrations** is where you add webhooks, Slack, Discord and Google Sheets, and where the delivery log lives. Telegram is listed too and marked coming soon. See [webhooks and integrations](/docs/features/webhooks).
+
+### Where A Form Is Used
+
+The **Where this form is used** card on the Setup tab lists the websites that have sent something to the form, with the number of messages, when the last one came in and how many submissions were turned away. Messages sent from localhost or with the **Send test submission** button are listed separately from your real sites. Spam is left out of the counts.
+
+A website appears after its first submission. A plain HTML form only contacts us when someone presses send, so we can't list a page that nobody has used yet. The site's name comes from the browser's `Origin` or `Referer` header, which a script can fake.
+
+Two kinds of site are marked, and the form's other tabs show a notice until you deal with them:
+
+- **New site:** a second website started using your access key in the last 14 days. Press **It's mine** if you put it there. If you didn't, add your own domains under **Settings > Allowed domains**, and every other site is turned away.
+- **Not allowed:** the form has allowed domains and this website isn't one of them. **Allow** adds it to the list, and **Ignore** hides the notice.
 
 ## Reading Submissions In The Inbox
 

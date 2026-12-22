@@ -82,6 +82,8 @@ export function requiredRole(method: string, path: string): Need {
   // Personal: always the signed-in user's own account.
   if (p === "/api/app/me" && read) return "self";
   if (p === "/api/app/config") return "self";
+  // Site admin pages: routes/admin.ts checks users.role of the signed-in user, whatever workspace is selected.
+  if (p.startsWith("/api/app/admin/")) return "self";
   if (p === "/api/app/preferences") return "self";
   if (p === "/api/app/account" && m === "PATCH") return "self";
   if ((p === "/api/app/account/delete" || p === "/api/app/account/restore") && m === "POST") return "self";

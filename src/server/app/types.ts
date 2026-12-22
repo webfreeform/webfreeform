@@ -22,8 +22,11 @@ export interface ApiFail {
 }
 
 export interface MeData {
-  /** image: the Google profile picture (googleusercontent.com only), or null to show initials. */
-  user: { id: string; email: string; name: string | null; image: string | null; createdAt: number };
+  /**
+   * image: the Google profile picture (googleusercontent.com only), or null to show initials.
+   * siteAdmin: runs this WebfreeForm instance (users.role = 'admin'), so the Users page is shown.
+   */
+  user: { id: string; email: string; name: string | null; image: string | null; createdAt: number; siteAdmin: boolean };
   /** Linked sign-in providers besides the magic link (e.g. "google"). */
   providers: string[];
   plan: {
@@ -107,6 +110,53 @@ export interface FormUsage {
   website: string | null;
   /** Stored submissions, spam included, that the purge job removes 30 days after a delete. */
   stored: number;
+}
+
+/** Where a form is used: a public website, our own dashboard's test button, or localhost and private networks. */
+export type FormSiteKind = "site" | "dashboard" | "test";
+/** Why /submit refused a site's last submission. */
+export type SiteRefusal = "domain" | "paused" | "captcha";
+
+/** One website that sent something to a form (src/server/formSites.ts). */
+export interface FormSite {
+  host: string;
+  kind: FormSiteKind;
+  /** new: a second website the owner hasn't looked at. blocked: not in the form's allowed domains. */
+  state: "ok" | "new" | "blocked";
+  /** Accepted submissions, spam left out. */
+  messages: number;
+  turnedAway: number;
+  firstAt: number;
+  lastAt: number;
+  lastMessageAt: number | null;
+  /** Set while the last thing that happened was a refusal. */
+  refusal: SiteRefusal | null;
+  reviewed: boolean;
+}
+
+export interface FormSitesData {
+  sites: FormSite[];
+  /** The form has allowed domains, so sites outside the list are turned away. */
+  restricted: boolean;
+}
+
+/** A row of the site admin's Users page. */
+export interface AdminUser {
+  id: string;
+  name: string | null;
+  email: string;
+  plan: string;
+  createdAt: number;
+  forms: number;
+  messages: number;
+  lastMessageAt: number | null;
+  /**
+   * live: a website got a message through. refused: a website tried, every submission was turned away.
+   * testing: messages, but only from the dashboard, localhost, scripts or the API. none: nothing yet.
+   */
+  stage: "live" | "refused" | "testing" | "none";
+  /** The websites behind "live" or "refused", busiest first. */
+  sites: string[];
 }
 
 export interface DashboardData {

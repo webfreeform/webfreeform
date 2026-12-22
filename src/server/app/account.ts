@@ -34,7 +34,7 @@ export async function getMe(env: Env, user: SessionUser, ws: ActingWorkspace = {
     workspaceContext(env, user, ws),
   ]);
   return {
-    user: { id: user.id, email: user.email, name: user.name, image: profileImage(self?.image), createdAt: self ? Date.parse(self.created_at) : 0 },
+    user: { id: user.id, email: user.email, name: user.name, image: profileImage(self?.image), createdAt: self ? Date.parse(self.created_at) : 0, siteAdmin: user.role === "admin" },
     providers: accounts.results.map((a) => a.provider_id).filter((p) => p !== "credential"),
     plan: {
       id: plan.id,

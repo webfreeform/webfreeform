@@ -17,6 +17,7 @@ const AuthCallback = lazy(() => import("./pages/AuthCallback"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Forms = lazy(() => import("./pages/Forms"));
 const Mcp = lazy(() => import("./pages/Mcp"));
+const AdminUsers = lazy(() => import("./pages/AdminUsers"));
 const FormLayout = lazy(() => import("./pages/form/FormLayout"));
 const SetupTab = lazy(() => import("./pages/form/SetupTab"));
 const SettingsTab = lazy(() => import("./pages/form/SettingsTab"));
@@ -112,6 +113,7 @@ export default function App() {
         <Route index element={<Dashboard />} />
         <Route path="/forms" element={<Forms />} />
         <Route path="/ai" element={<Mcp />} />
+        <Route path="/admin/users" element={<AdminUsers />} />
         <Route path="/invite/:token" element={<AcceptInvite />} />
         <Route path="/forms/:id" element={<FormLayout />}>
           <Route index element={<FormRedirect />} />

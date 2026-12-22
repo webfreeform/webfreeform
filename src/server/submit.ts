@@ -1,8 +1,10 @@
 import type { Context } from "hono";
 import { verifyCaptcha } from "./captcha";
+import type { SiteRefusal } from "./app/types";
 import type { Env, PendingSubmission } from "./env";
 import { lookupKey, normalizeAccessKey } from "./forms";
 import { keyError, MALFORMED_KEY, recordDeletedFormHit, sendingPage, type KeyError } from "./deletedForms";
+import { recordSiteRefusal } from "./formSites";
 import { newId } from "./ids";
 import { checkOrigin, pickRedirect, hostOf } from "./origin";
 import { looksLikeEmail, oneLine, ParseError, parseSubmission, RESERVED } from "./parse";
@@ -102,12 +104,21 @@ export async function handleSubmit(c: C) {
     return keyFail(c, keyError(found));
   }
   const form = found.form;
-  if (form.status !== "active") return fail(c, 403, "This form is not accepting submissions right now.");
+  const origin = c.req.header("origin") ?? c.req.header("referer") ?? null;
+  // A website whose submissions we turn away is listed on the form's page with the reason (form_sites), after the
+  // response. Bots that fill the honeypot field are not counted.
+  const turnedAway = (reason: SiteRefusal) => {
+    if (!honeypotTripped(raw.botcheck)) inBackground(c, recordSiteRefusal(c.env, form, origin, reason));
+  };
+  if (form.status !== "active") {
+    if (form.status === "paused") turnedAway("paused");
+    return fail(c, 403, "This form is not accepting submissions right now.");
+  }
 
   // 4. Origin allow-list (forms.allowed_domains).
-  const origin = c.req.header("origin") ?? c.req.header("referer") ?? null;
   const originCheck = checkOrigin(origin, form.allowedDomains, form.allowServerSide, hostOf(c.env.APP_ORIGIN));
   if (!originCheck.ok) {
+    if (originCheck.reason === "not_allowed") turnedAway("domain");
     return fail(
       c,
       403,
@@ -128,7 +139,10 @@ export async function handleSubmit(c: C) {
     originHost: hostOf(origin),
     allowedDomains: form.allowedDomains,
   });
-  if (!captcha.ok) return fail(c, 400, captcha.message);
+  if (!captcha.ok) {
+    turnedAway("captcha");
+    return fail(c, 400, captcha.message);
+  }
 
   const fields: Record<string, string> = Object.create(null); // no prototype, same as raw (parse.ts)
   for (const [k, v] of Object.entries(raw)) if (!RESERVED.has(k.toLowerCase())) fields[k] = v;

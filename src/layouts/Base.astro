@@ -72,7 +72,9 @@ const graph = buildGraph(jsonLd, { site: pathname === "/", description });
     <title>{title}</title>
     <meta name="description" content={description} />
     <meta name="robots" content={robots} />
-    <link rel="canonical" href={canonical} />
+    {/* noindex pages get no canonical: the two signals conflict, and the prerendered 404 page named /404
+         as the canonical of every missing URL. */}
+    {robots === "index, follow" && <link rel="canonical" href={canonical} />}
     <link rel="preload" href={interLatin} as="font" type="font/woff2" crossorigin />
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" href="/favicon.png" type="image/png" sizes="96x96" />

@@ -18,6 +18,19 @@ export interface ChangelogEntry {
 
 export const entries: ChangelogEntry[] = [
   {
+    date: "2026-12-20",
+    version: "v1.2",
+    title: "See Which Websites Use Your Form",
+    summary: "Each form now lists the websites that send to it, and tells you when a site you don't know starts using your access key.",
+    items: [
+      "Where this form is used: a new card on the form's Setup tab shows each website with its number of messages, when the last one came in and how many submissions were turned away. Local tests are listed separately. The list starts with the submissions you still have stored.",
+      "When a second website starts using a form, it is marked as a new site. Press It's mine, or set allowed domains to turn other sites away.",
+      "If a form has allowed domains and another website tries to use it, you see that site on the form and can allow it with one click.",
+      "A website appears after its first submission. We can't see a form on a page until someone sends it.",
+      "We store the website's domain name, the counts and the dates, and nothing about the visitor. The privacy policy now says so.",
+    ],
+  },
+  {
     date: "2026-12-18",
     id: "2026-12-18-restore",
     version: "v1.1",

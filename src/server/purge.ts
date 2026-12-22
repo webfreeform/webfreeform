@@ -149,6 +149,7 @@ async function purgeForm(env: Env, form: string, batch: number, budget: { rows: 
       ? [env.DB.prepare(`INSERT OR IGNORE INTO purged_keys (key_hash, purged_at) VALUES (?1, ?2)`).bind(await sha256Hex(key.access_key.toLowerCase()), Date.now())]
       : []),
     env.DB.prepare(`DELETE FROM deleted_form_hits WHERE form_id = ?1`).bind(form),
+    env.DB.prepare(`DELETE FROM form_sites WHERE form_id = ?1`).bind(form),
     env.DB.prepare(`UPDATE abuse_reports SET form_id = NULL, submission_id = NULL WHERE form_id = ?1`).bind(form),
     env.DB.prepare(`DELETE FROM deliveries WHERE form_id = ?1`).bind(form), // normally none left; keeps the FK order safe
     env.DB.prepare(`DELETE FROM integrations WHERE form_id = ?1`).bind(form),
@@ -180,6 +181,7 @@ async function purgeUser(env: Env, user: { id: string; email: string }, cutoff: 
     env.DB.prepare(`DELETE FROM api_keys WHERE user_id = ?1`).bind(user.id),
     env.DB.prepare(`DELETE FROM usage WHERE owner_id = ?1`).bind(user.id),
     env.DB.prepare(`DELETE FROM deleted_form_hits WHERE owner_id = ?1`).bind(user.id), // strays; normally gone with each form
+    env.DB.prepare(`DELETE FROM form_sites WHERE owner_id = ?1`).bind(user.id),
     // Feature-parity tables (migrations/0010): soft references, so order does not matter.
     env.DB.prepare(`DELETE FROM link_codes WHERE owner_id = ?1 OR user_id = ?1`).bind(user.id),
     env.DB.prepare(`DELETE FROM autoresponder_sends WHERE owner_id = ?1`).bind(user.id),

@@ -4,7 +4,7 @@ description: 'How WebfreeForm handles form data: every field stored with a submi
 section: Help
 order: 3
 seoTitle: "Form Data Handling And Retention Reference | WebfreeForm"
-updated: 2026-12-14
+updated: 2026-12-20
 ---
 
 This page explains form data handling on the hosted WebfreeForm service: what we store when someone submits your form, how long we keep it, who can see it and how it is deleted. Your forms collect other people's data, so we collect as little as we can and protect what we keep. For a shorter overview, see [Security](/security); for the legal wording, see the [privacy policy](/legal/privacy).
@@ -30,6 +30,8 @@ When a visitor submits your form, we save one record. These are its parts, in pl
 | Read, starred and archived marks, notes and lead status | You and your team, in the dashboard | Your own tidying and follow-up. |
 
 Reserved fields such as `access_key`, `botcheck`, `redirect` and the captcha response are used as settings and then dropped. They are not shown as content. For every email sent, we also keep a small delivery record (which recipient, and whether it was sent), and it is deleted together with the submission.
+
+We also keep a short list per form of the websites that use it: each site's domain name, how many messages it sent, how many were turned away, and the dates of the first and last one. It holds nothing about individual visitors and is deleted with the form. You can see it under [Where this form is used](/docs/features/dashboard#where-a-form-is-used).
 
 ### A Worked Example
 

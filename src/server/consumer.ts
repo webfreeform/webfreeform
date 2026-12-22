@@ -3,6 +3,7 @@ import type { Env, Job, JobOutcome, PendingSubmission } from "./env";
 import { enqueueIntegrationDeliveries, handleDeliverJob } from "./integrations/deliver";
 import { attachUploads, listSubmissionAttachments } from "./uploads";
 import { deliverableRecipients } from "./forms";
+import { recordSiteMessage } from "./formSites";
 import { looksLikeEmail } from "./parse";
 import { defaultSenderName, sendEmail, senderDisplayName } from "./mailer";
 import { featureLimits, type EmailTemplate } from "./app/features";
@@ -153,6 +154,8 @@ async function ingest(env: Env, s: PendingSubmission) {
   ]);
 
   if (isSpam) return; // spam is stored for review, never emailed, and does not count toward the quota
+
+  await runHook("formSites", () => recordSiteMessage(env, s)); // which websites use the form
 
   const recipients = await deliverableRecipients(env, s.formId);
   // W1-D routing: conditions pick who gets this submission; daily-digest recipients get it in their digest, never

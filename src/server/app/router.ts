@@ -21,7 +21,9 @@ import { availability } from "../integrations/availability";
 import { exportCsv } from "./csv";
 import { owner, self, v, workspace, type AppEnv } from "./http";
 import { requiredRole, resolveWorkspace, roleAllows } from "../team";
+import { allowSite, formSites, reviewSite } from "../formSites";
 import { accountRoutes } from "./routes/account";
+import { adminRoutes } from "./routes/admin";
 import { apiKeyRoutes } from "./routes/apiKeys";
 import { billingRoutes } from "./routes/billing";
 import { formExtraRoutes } from "./routes/forms";
@@ -164,6 +166,13 @@ export const appApi = new Hono<AppEnv>()
   .get("/api/app/forms/deleted", async (c) => c.json({ ok: true as const, forms: await listDeletedForms(c.env, owner(c).id) }))
   .get("/api/app/forms/:id", async (c) => c.json({ ok: true as const, form: await getFormDetail(c.env, owner(c).id, c.req.param("id")) }))
   .get("/api/app/forms/:id/usage", async (c) => c.json({ ok: true as const, usage: await formUsage(c.env, owner(c).id, c.req.param("id")) }))
+  // Which websites the form is used on, and what to do about one of them.
+  .get("/api/app/forms/:id/sites", async (c) => c.json({ ok: true as const, ...(await formSites(c.env, owner(c).id, c.req.param("id"))) }))
+  .post("/api/app/forms/:id/sites", v("json", z.object({ host: z.string().min(1).max(253), action: z.enum(["allow", "review"]) })), async (c) => {
+    const { host, action } = c.req.valid("json");
+    const run = action === "allow" ? allowSite : reviewSite;
+    return c.json({ ok: true as const, ...(await run(c.env, owner(c).id, c.req.param("id"), host)) });
+  })
   .patch("/api/app/forms/:id/settings", v("json", formSettingsSchema), async (c) => {
     const form = await updateFormSettings(c.env, owner(c), c.req.param("id"), c.req.valid("json"));
     return c.json({ ok: true as const, form });
@@ -257,6 +266,7 @@ export const appApi = new Hono<AppEnv>()
   .route("/", billingRoutes) // Dodo Payments
   .route("/", inboxRoutes) // W1-C
   .route("/", oauthAppRoutes) // MCP OAuth consent and connected apps
+  .route("/", adminRoutes) // site admin: Users page
   .route("/", accountRoutes); // WP6
 
 appApi.onError((err, c) => {

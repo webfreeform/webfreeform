@@ -86,7 +86,11 @@ const WORKSPACE = [
 ] as const;
 
 /** Workspace links this user's role can use (members don't manage linked emails). */
-const workspaceLinks = (me: MeData) => WORKSPACE.filter((w) => !w.admin || canManage(me));
+const workspaceLinks = (me: MeData): { to: string; label: string; icon: typeof Mail }[] => [
+  ...WORKSPACE.filter((w) => !w.admin || canManage(me)),
+  // The person who runs this instance (users.role = 'admin'), not a team admin.
+  ...(me.user.siteAdmin ? [{ to: "/admin/users", label: "Users", icon: Shield }] : []),
+];
 
 /** Team workspaces: the current one first, then the others this user belongs to. */
 function workspaceChoices(me: MeData) {

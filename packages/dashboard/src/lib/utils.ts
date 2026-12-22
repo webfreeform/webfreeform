@@ -35,6 +35,9 @@ export function fmtRelative(ms: number | null | undefined) {
 }
 
 /** Only http(s) values become links (T20). */
+/** fmtRelative inside a sentence: "just now", "2 days ago", but a date keeps its capital ("13 Dec 2026"). */
+export const fmtAgo = (ms: number | null | undefined) => fmtRelative(ms).replace(/^[A-Z][a-z]+/, (w) => w.toLowerCase());
+
 export function safeHttpUrl(v: string): string | null {
   try {
     const u = new URL(v);

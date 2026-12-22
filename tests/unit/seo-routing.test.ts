@@ -76,6 +76,24 @@ describe("public file caching", () => {
     });
     expect(own.headers.get("Cache-Control")).toBe("no-store");
   });
+  it("marks feeds and llms files noindex, and points docs Markdown copies at their HTML page", () => {
+    const file = (pathname: string, type: string, status = 200) =>
+      secureSiteResponse(new Response("x", { status, headers: { "content-type": type } }), {
+        pathname,
+        prod: true,
+        dev: false,
+        origin: "https://webfreeform.com",
+      });
+    for (const p of ["/rss.xml", "/blog/rss.xml", "/llms.txt", "/llms-full.txt"]) {
+      expect(file(p, "application/xml").headers.get("X-Robots-Tag")).toBe("noindex");
+    }
+    expect(file("/og.png", "image/png").headers.get("X-Robots-Tag")).toBeNull();
+    expect(file("/docs/forms/html-forms.md", "text/markdown").headers.get("Link")).toBe(
+      '<https://webfreeform.com/docs/forms/html-forms>; rel="canonical"',
+    );
+    expect(file("/docs/forms/missing.md", "text/markdown", 404).headers.get("Link")).toBeNull();
+    expect(file("/readme.md", "text/markdown").headers.get("Link")).toBeNull();
+  });
   it("leaves HTML caching alone", () => {
     const html = secureSiteResponse(new Response("<p>x</p>", {
         // A preset CSP returns before the HTMLRewriter step, which Node does not have.

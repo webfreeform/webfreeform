@@ -8,6 +8,7 @@ export const qk = {
   // Under "forms", so every invalidation of the forms list refreshes it too.
   deletedForms: ["forms", "deleted"] as const,
   formUsage: (id: string) => ["form", id, "usage"] as const,
+  formSites: (id: string) => ["form", id, "sites"] as const,
   form: (id: string) => ["form", id] as const,
   submissions: (formId: string) => ["submissions", formId] as const,
   submission: (formId: string, id: string) => ["submission", formId, id] as const,
@@ -22,6 +23,7 @@ export const qk = {
   preferences: ["preferences"] as const,
   team: ["team"] as const,
   suppressions: ["suppressions"] as const,
+  adminUsers: ["adminUsers"] as const,
 };
 
 export type SubmissionView = "inbox" | "spam";

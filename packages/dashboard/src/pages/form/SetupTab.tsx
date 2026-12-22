@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { CodeBlock } from "../../components/app/CodeBlock";
 import { CopyButton } from "../../components/app/CopyButton";
 import { RowTile } from "../../components/app/List";
+import { FormSites } from "../../components/app/FormSites";
 import { SectionPanel } from "../../components/app/SectionPanel";
 import { ComingSoon } from "../../components/app/Status";
 import { Button } from "../../components/ui/button";
@@ -223,6 +224,8 @@ export default function SetupTab() {
       </SectionPanel>
 
       <TestSubmission form={form} />
+
+      <FormSites formId={form.id} />
 
       <SectionPanel id="next-steps" icon={<ListChecks />} title="Next steps" description="Once the code is on your site, check these.">
         <ul className="-mx-5 border-t border-white/[0.06] sm:-mx-6" aria-label="Next steps">

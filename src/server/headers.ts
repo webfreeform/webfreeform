@@ -138,13 +138,18 @@ const isHtml = (res: Response) => (res.headers.get("content-type") ?? "").toLowe
 /** Wrap an Astro response: base headers always; CSP + nonce injection for HTML. */
 export function secureSiteResponse(
   res: Response,
-  o: { pathname: string; prod: boolean; dev: boolean; apiOrigin?: string | null; analytics?: boolean },
+  o: { pathname: string; prod: boolean; dev: boolean; apiOrigin?: string | null; analytics?: boolean; origin?: string },
 ): Response {
   if (res.status === 101 || res.webSocket) return res; // websocket upgrades pass through untouched
   // Responses from fetch() may have immutable headers; copy them.
   const out = new Response(res.body, res);
   applyBaseHeaders(out.headers, o);
   if (!isHtml(res)) {
+    if (res.ok) {
+      if (isNoindexSiteFile(o.pathname)) out.headers.set("X-Robots-Tag", "noindex");
+      const page = markdownCanonicalPath(o.pathname);
+      if (page && o.origin) out.headers.set("Link", `<${o.origin}${page}>; rel="canonical"`);
+    }
     // Unhashed public images/icons run through the Worker (runWorkerFirst), and the asset layer marks them
     // max-age=0, so browsers revalidated them on every page view. A day fresh plus a week of SWR is safe for
     // files that rarely change; an endpoint's own deliberate Cache-Control (no-store etc.) is left alone.
@@ -214,6 +219,15 @@ export function secureAppApiResponse(res: Response, o: { prod: boolean; pathname
 }
 
 export const PUBLIC_FILE_CACHE = "public, max-age=86400, stale-while-revalidate=604800";
+
+/**
+ * RSS feeds and the llms.txt files. Feed readers and AI agents still fetch them, but they aren't pages, so Search
+ * Console lists them as intended noindex instead of "Crawled - currently not indexed".
+ */
+export const isNoindexSiteFile = (pathname: string) => /(^|\/)rss\.xml$|^\/llms(-full)?\.txt$/i.test(pathname);
+
+/** The HTML page a docs Markdown copy (/docs/x.md) stands for, sent as its canonical; null for other paths. */
+export const markdownCanonicalPath = (pathname: string) => (/^\/docs\/.+\.md$/.test(pathname) ? pathname.slice(0, -3) : null);
 
 /** Unhashed public images, icons and the web manifest. /_astro/* is hashed and already immutable. */
 export const isCacheablePublicFile = (pathname: string) =>

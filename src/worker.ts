@@ -39,11 +39,18 @@ import { unsubscribeConfirmPage, unsubscribePost } from "./server/unsubscribe";
 
 const api = new Hono<{ Bindings: Env }>();
 
+/** The submit endpoint's docs page, on the main site when its host is known. */
+const submitDocsUrl = (env: Env) => `${env.SITE_HOST ? `https://${env.SITE_HOST}` : ""}/docs/reference/submit-api`;
+
 // Public submit endpoint: any site may post to it; no cookies are ever involved.
 api.use("/submit/*", cors({ origin: "*", allowMethods: ["POST", "OPTIONS"], exposeHeaders: ["Retry-After"], maxAge: 86400 }));
 api.use("/submit", cors({ origin: "*", allowMethods: ["POST", "OPTIONS"], exposeHeaders: ["Retry-After"], maxAge: 86400 }));
 api.post("/submit", handleSubmit);
 api.post("/submit/:key", handleSubmit);
+// Opening the endpoint in a browser (a crawler following the docs' example forms, or a form with no
+// method="post") lands on the docs instead of a 404, which Search Console reported as an error.
+api.get("/submit", (c) => c.redirect(submitDocsUrl(c.env), 302));
+api.get("/submit/:key", (c) => c.redirect(submitDocsUrl(c.env), 302));
 
 // One-click unsubscribe from notification emails (RFC 8058). Hono, not Astro: Astro's checkOrigin would reject
 // the origin-less POST that mail providers send. GET only shows a confirm page; POST unsubscribes.
@@ -167,7 +174,14 @@ export default {
       if (to) return withBase(Response.redirect(to, 301), prod, pathname);
     }
 
-    return secureSiteResponse(await handle(req, env, ctx), { pathname, prod, dev, apiOrigin, analytics: !!analyticsId(env.GA_ID) });
+    return secureSiteResponse(await handle(req, env, ctx), {
+      pathname,
+      prod,
+      dev,
+      apiOrigin,
+      analytics: !!analyticsId(env.GA_ID),
+      origin: url.origin,
+    });
   },
   async queue(batch: MessageBatch<Job>, env: Env) {
     if (isDev(env)) await ensureDevMigrations(env);

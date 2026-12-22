@@ -55,7 +55,7 @@ const faq = [
 <LegalPage
   title="WebfreeForm Privacy Policy"
   slug="privacy"
-  updated="2026-12-15"
+  updated="2026-12-20"
   headings={toc}
   faq={faq}
   description="The WebfreeForm privacy policy: what our contact form backend collects from account holders and visitors, why, how long we keep it and how to delete it."
@@ -98,6 +98,10 @@ const faq = [
         session itself lives in a cookie (see the <a href="/legal/cookies">cookie policy</a>).
       </li>
       <li>A monthly count of submissions per account, used for plan limits.</li>
+      <li>
+        For each form, the domain names of the websites that send to it, with the number of messages and the dates of the
+        first and last one. This list holds nothing about individual visitors.
+      </li>
     </ul>
     <h3>From Account Holders On A Paid Plan</h3>
     <ul>
@@ -228,6 +232,7 @@ const faq = [
         paid plans.
       </li>
       <li>Submissions flagged as spam are deleted after 7 days.</li>
+      <li>The list of websites that use a form stays as long as the form does, also after the submissions have expired.</li>
       <li>
         A clean-up job runs every five minutes and deletes expired submissions in batches, together with their delivery
         records, so a submission is removed shortly after its period ends. The form owner can also delete submissions

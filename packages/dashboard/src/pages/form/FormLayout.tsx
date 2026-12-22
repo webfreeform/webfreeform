@@ -3,6 +3,7 @@ import { ArrowLeft, ExternalLink, Menu } from "lucide-react";
 import { Suspense, useEffect } from "react";
 import { Link, Outlet, useLocation, useOutletContext, useParams } from "react-router";
 import { FormStatusBadge } from "../../components/app/FormStatusBadge";
+import { sitesToCheck, useFormSites } from "../../components/app/FormSites";
 import { FORM_SECTIONS, TabNav } from "../../components/app/PillNav";
 import { useShell } from "../../components/app/shell";
 import { ErrorCard, LoadingCard, UsageChip } from "../../components/app/States";
@@ -34,6 +35,7 @@ export default function FormLayout() {
   const me = useMe();
   // Members read forms and submissions only: Settings and Integrations are admin pages (the server refuses them).
   const readOnly = !!me.data && !canManage(me.data);
+  const toCheck = sitesToCheck(useFormSites(id).data);
   const adminTab = /\/(settings|integrations)\/?$/.test(pathname);
   // The forms list is usually cached (sidebar), so the title, status and pills render at once (no "Form" flash).
   const summary = useFormSummary(id);
@@ -141,6 +143,16 @@ export default function FormLayout() {
           {form.recipients.filter((r) => r.verified).length === 0 && (
             <p className={BANNER} role="status">
               No verified recipient: submissions are stored but nobody is emailed. Pick one in Settings → Recipients.
+            </p>
+          )}
+          {!readOnly && toCheck.length > 0 && !pathname.endsWith("/setup") && (
+            <p className={BANNER} role="status">
+              {toCheck[0]!.state === "new" ? "A new website is using this form" : "A website that isn't allowed is trying to use this form"}:{" "}
+              <span className="[overflow-wrap:anywhere]">{toCheck[0]!.host}</span>
+              {toCheck.length > 1 && ` and ${toCheck.length - 1} more`}.{" "}
+              <Link to={`/forms/${id}/setup#sites`} className="underline underline-offset-2 hover:text-paper">
+                Check it
+              </Link>
             </p>
           )}
           {readOnly && adminTab ? (
