@@ -5,7 +5,7 @@ section: Getting started
 order: 1
 navTitle: Quick Start
 seoTitle: "Add A Contact Form To A Website In 3 Steps | WebfreeForm"
-updated: 2026-12-13
+updated: 2026-12-23
 ---
 
 You can add a contact form to a website in about five minutes with WebfreeForm: get an access key, paste a short block of HTML into your page and send yourself a test. You keep your own markup and styling. We store each submission and email it to the addresses you have verified, so there is no SDK to install and no server code to write.
@@ -55,6 +55,7 @@ Paste this anywhere in your HTML and replace `YOUR_ACCESS_KEY` with the key you 
   <input type="checkbox" name="botcheck" class="hidden" style="display:none" tabindex="-1" autocomplete="off" />
 
   <button type="submit">Send message</button>
+  <p><small>Form by <a href="https://webfreeform.com" target="_blank" rel="nofollow noopener">WebfreeForm</a></small></p>
 </form>
 ```
 
@@ -64,7 +65,7 @@ Three things make it work:
 - The hidden access key field carries your key.
 - Every input you want to receive has a name. Inputs without a name are ignored, which is the most common reason a field goes missing from the email.
 
-The other lines are there for your visitors. Each label is tied to its input, so screen readers announce it and a tap on the label focuses the field. The email type makes phones show an @ keyboard and makes the browser check the address before it sends anything. The required attribute stops an empty form from being sent. The hidden checkbox is a honeypot: people never see it, simple bots fill it in, and we quietly drop anything that arrives with it ticked.
+The other lines are there for your visitors. Each label is tied to its input, so screen readers announce it and a tap on the label focuses the field. The email type makes phones show an @ keyboard and makes the browser check the address before it sends anything. The required attribute stops an empty form from being sent. The hidden checkbox is a honeypot: people never see it, simple bots fill it in, and we quietly drop anything that arrives with it ticked. The last line inside the form is a small link that says it runs on WebfreeForm.
 
 Style the form however you like. WebfreeForm never touches your markup or CSS, so the form looks like the rest of your site. The [HTML contact form guide](/docs/forms/html-forms) goes through every attribute and adds browser validation tips.
 

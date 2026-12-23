@@ -70,6 +70,15 @@ describe("MCP form set-up tools", () => {
     expect(code.code).toContain("botcheck");
     expect(code.notes.length).toBeGreaterThan(3);
 
+    // Every example form ends with one visible nofollow credit; the JavaScript example has no markup to put it in.
+    for (const framework of ["html", "react", "nextjs", "astro", "vue", "svelte", "javascript"]) {
+      const { code: text } = (await call(k, "get_form_code", { form_id: f.form_id, framework })).structuredContent.data;
+      const links = text.match(/<a [^>]*>/g) ?? [];
+      expect(links, framework).toEqual(framework === "javascript" ? [] : ['<a href="https://webfreeform.com" target="_blank" rel="nofollow noopener">']);
+      if (links.length) expect(text, framework).toMatch(/WebfreeForm<\/a><\/small><\/p>\n *<\/form>/);
+    }
+    expect(code.notes.join(" ")).toContain("Form by WebfreeForm");
+
     const upd = await call(k, "update_form", { form_id: f.form_id, allowed_domains: ["https://www.example.com/"], redirect_url: "https://example.com/thanks", default_subject: "New message" });
     expect(upd.isError).toBeUndefined();
     expect(upd.structuredContent.data.settings).toMatchObject({ allowed_domains: ["www.example.com"], redirect_url: "https://example.com/thanks", default_subject: "New message" });

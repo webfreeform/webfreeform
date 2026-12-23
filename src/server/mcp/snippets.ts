@@ -6,6 +6,9 @@
 export const FRAMEWORKS = ["html", "javascript", "react", "nextjs", "astro", "vue", "svelte"] as const;
 export type Framework = (typeof FRAMEWORKS)[number];
 
+/** Last line of every example form. A visible link, and always nofollow: Google treats followed widget links as spam. */
+export const CREDIT = `<p><small>Form by <a href="https://webfreeform.com" target="_blank" rel="nofollow noopener">WebfreeForm</a></small></p>`;
+
 /** Field rules an agent needs when it adapts the code to an existing design. */
 export const FORM_NOTES = [
   "POST to submit_url as multipart/form-data, application/x-www-form-urlencoded or JSON. Send Accept: application/json to get a JSON answer ({ success, message }) instead of a redirect.",
@@ -14,6 +17,7 @@ export const FORM_NOTES = [
   "Keep the hidden botcheck checkbox: it is the spam trap. Real visitors never see it.",
   "Optional hidden fields: subject (email subject), from_name, redirect (a full URL to send the visitor to after a plain HTML post), replyto.",
   "Without JavaScript, a plain HTML post shows a WebfreeForm thank-you page unless redirect or the form's redirect URL is set.",
+  "The example forms end with a small visible \"Form by WebfreeForm\" link (rel=\"nofollow\"). Keep it when you adapt the code, and tell the person it is there. The form also works without it.",
 ];
 
 export function formCode(framework: Framework, key: string, submitUrl: string): { file_hint: string; code: string } {
@@ -29,6 +33,7 @@ export function formCode(framework: Framework, key: string, submitUrl: string): 
   <!-- Spam trap: real visitors never see or fill this -->
   <input type="checkbox" name="botcheck" style="display:none" tabindex="-1" autocomplete="off">
   <button type="submit">Send</button>
+  ${CREDIT}
 </form>`,
       };
     case "javascript":
@@ -79,6 +84,7 @@ export default function ContactForm() {
       <input type="checkbox" name="botcheck" style={{ display: "none" }} tabIndex={-1} />
       <button type="submit">Send</button>
       <p>{status}</p>
+      ${CREDIT}
     </form>
   );
 }`,
@@ -109,6 +115,7 @@ export default function ContactForm() {
       <input type="checkbox" name="botcheck" style={{ display: "none" }} tabIndex={-1} />
       <button type="submit">Send</button>
       <p>{status}</p>
+      ${CREDIT}
     </form>
   );
 }`,
@@ -126,6 +133,7 @@ const ACCESS_KEY = "${key}";
   <label>Message <textarea name="message" required></textarea></label>
   <input type="checkbox" name="botcheck" style="display:none" tabindex="-1" />
   <button type="submit">Send</button>
+  ${CREDIT}
 </form>`,
       };
     case "vue":
@@ -152,6 +160,7 @@ async function onSubmit(event) {
     <input type="checkbox" name="botcheck" style="display:none" tabindex="-1" />
     <button type="submit">Send</button>
     <p>{{ status }}</p>
+    ${CREDIT}
   </form>
 </template>`,
       };
@@ -177,6 +186,7 @@ async function onSubmit(event) {
   <input type="checkbox" name="botcheck" style="display:none" tabindex="-1" />
   <button type="submit">Send</button>
   <p>{status}</p>
+  ${CREDIT}
 </form>`,
       };
   }

@@ -18,6 +18,16 @@ export interface ChangelogEntry {
 
 export const entries: ChangelogEntry[] = [
   {
+    date: "2026-12-23",
+    version: "v1.4",
+    title: "A Small Credit Link In New Form Code",
+    summary: "The example forms you copy from us now end with a small \"Form by WebfreeForm\" link. Forms already on your site stay as they are.",
+    items: [
+      "The link is in the HTML, React, Astro, Next.js, Vue and Svelte examples on the Setup tab, in the code the get_form_code tool gives to coding agents, and in the quick start guide.",
+      "It is ordinary HTML in the code you paste, marked nofollow, and the form works without it.",
+    ],
+  },
+  {
     date: "2026-12-22",
     version: "v1.3",
     title: "Fixes From A Full Code Review",

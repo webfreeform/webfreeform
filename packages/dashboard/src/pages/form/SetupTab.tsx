@@ -20,6 +20,9 @@ import { useFormOutlet } from "./FormLayout";
 /** Public submit endpoint. In dev the Vite server proxies /submit to the Worker. */
 export const SUBMIT_URL = import.meta.env.DEV ? `${window.location.origin}/submit` : "https://api.webfreeform.com/submit";
 
+/** Last line of every example form. A visible link, and always nofollow: Google treats followed widget links as spam. Same line in src/server/mcp/snippets.ts. */
+const CREDIT = `<p><small>Form by <a href="https://webfreeform.com" target="_blank" rel="nofollow noopener">WebfreeForm</a></small></p>`;
+
 function snippets(key: string) {
   const html = `<form action="${SUBMIT_URL}" method="POST">
   <input type="hidden" name="access_key" value="${key}">
@@ -29,6 +32,7 @@ function snippets(key: string) {
   <!-- Spam trap: real visitors never see or fill this -->
   <input type="checkbox" name="botcheck" style="display:none" tabindex="-1" autocomplete="off">
   <button type="submit">Send</button>
+  ${CREDIT}
 </form>`;
   const js = `const form = document.querySelector("form");
 
@@ -71,6 +75,7 @@ export default function ContactForm() {
       <input type="checkbox" name="botcheck" style={{ display: "none" }} tabIndex={-1} />
       <button type="submit">Send</button>
       <p>{status}</p>
+      ${CREDIT}
     </form>
   );
 }`;
@@ -86,6 +91,7 @@ const ACCESS_KEY = "${key}";
   <label>Message <textarea name="message" required></textarea></label>
   <input type="checkbox" name="botcheck" style="display:none" tabindex="-1" />
   <button type="submit">Send</button>
+  ${CREDIT}
 </form>`;
   const next = `"use client";
 // app/contact/ContactForm.tsx
@@ -110,6 +116,7 @@ export default function ContactForm() {
       <textarea name="message" required />
       <button type="submit">Send</button>
       <p>{status}</p>
+      ${CREDIT}
     </form>
   );
 }`;
@@ -133,6 +140,7 @@ async function onSubmit(event) {
     <textarea name="message" required></textarea>
     <button type="submit">Send</button>
     <p>{{ status }}</p>
+    ${CREDIT}
   </form>
 </template>`;
   const svelte = `<script>
@@ -153,6 +161,7 @@ async function onSubmit(event) {
   <textarea name="message" required></textarea>
   <button type="submit">Send</button>
   <p>{status}</p>
+  ${CREDIT}
 </form>`;
   return { html, js, react, astro, next, vue, svelte };
 }
@@ -204,7 +213,7 @@ export default function SetupTab() {
         id="code"
         icon={<Code2 />}
         title="Integration code"
-        description="Pick your stack and paste the code. Every field you add shows up in the email and in Submissions."
+        description="Pick your stack and paste the code. Every field you add shows up in the email and in Submissions. The example forms end with a small “Form by WebfreeForm” link."
       >
         <Tabs defaultValue="html">
           <TabsList aria-label="Framework">

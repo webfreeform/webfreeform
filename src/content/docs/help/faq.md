@@ -5,7 +5,7 @@ section: Help
 order: 2
 navTitle: FAQ And Troubleshooting
 seoTitle: "WebfreeForm FAQ: Common Questions And Error Fixes"
-updated: 2026-12-18
+updated: 2026-12-23
 ---
 
 This WebfreeForm FAQ answers the questions people ask most before and after connecting their first form, then lists every error message the submit endpoint returns with the usual cause and fix. Error messages are quoted exactly as the API sends them, so you can search this page for the text you see.
@@ -91,6 +91,10 @@ Yes. Every form can be exported as CSV from the dashboard, on every plan, for ei
 ### Does WebfreeForm Add Cookies Or Scripts To My Site?
 
 No. You post a plain HTML form and load nothing from us, and the submit endpoint neither reads nor sets cookies. A captcha, if you add one, loads its provider's script. The [cookie policy](/legal/cookies) lists the cookies our own dashboard uses.
+
+### Does WebfreeForm Add A Link To My Site?
+
+The example forms on the Setup tab and in the quick start end with a small "Form by WebfreeForm" link. It is ordinary HTML in the code you paste, marked `nofollow`, and the form works without it. We don't add it to pages that are already live, so forms you set up earlier stay as they are.
 
 ### How Do I Sign In?
 

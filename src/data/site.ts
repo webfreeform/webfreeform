@@ -19,7 +19,7 @@ export const SITE = {
   /** Organisation logo for structured data (512px PNG). */
   logo: "/icon-512.png",
   /** Current release status, shown in the footer and the changelog. */
-  status: "v1.3",
+  status: "v1.4",
   /** Licence of the code, as the site states it. */
   license: "AGPL-3.0",
   licenseUrl: "https://www.gnu.org/licenses/agpl-3.0.html",
